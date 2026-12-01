@@ -30,8 +30,8 @@ The hosted demo runs on free tiers:
 
 | Part | Service | Free tier notes |
 |---|---|---|
-| API | Google Cloud Run, 2 GiB, 0–1 instances | Scales to zero; the first request after idle waits for a cold start |
-| Frontend | Cloudflare Pages | Static Vite build with `VITE_DEMO_MODE=true` |
+| API | Modal, 1 CPU / 2 GiB, at most one container | Monthly free credits, no card; stops 2 minutes after the last request, so the first request after idle waits for a cold start |
+| Frontend | GitHub Pages | Static Vite build with `VITE_DEMO_MODE=true`, served from `/DocuBrain/` |
 | PostgreSQL | Neon | Suspends after 5 minutes idle and resumes in about a second |
 | Redis | Upstash | Cache and rate limits |
 | Qdrant | Qdrant Cloud, 1 GB | Suspended after a week without requests |
@@ -41,10 +41,10 @@ The hosted demo runs on free tiers:
 
 ```powershell
 Copy-Item deploy\backend.env.example deploy\backend.env   # then fill it in
-.\deploy\deploy.ps1 -Project <gcp-project-id>               # image, Cloud Run, sample documents, frontend
+.\deploy\deploy.ps1                                         # Modal API, sample documents, GitHub Pages
 ```
 
-Seeding skips files the template already has, so the script can be run again. Two Cloud Scheduler jobs call the health checks every three days, so the free Qdrant cluster is never idle long enough to be suspended.
+Seeding skips files the template already has, so the script can be run again. A scheduled Modal function calls the health checks every three days, so the free Qdrant cluster is never idle long enough to be suspended.
 
 ## Kubernetes
 

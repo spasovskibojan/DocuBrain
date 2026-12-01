@@ -18,7 +18,7 @@ api.interceptors.response.use(
     // An expired or invalid token: drop it and send the user back to login
     if (error.response?.status === 401 && localStorage.getItem('token')) {
       localStorage.removeItem('token');
-      window.location.href = '/login';
+      window.location.href = `${import.meta.env.BASE_URL}login`;
     }
     return Promise.reject(error);
   }

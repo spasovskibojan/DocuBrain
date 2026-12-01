@@ -18,7 +18,7 @@ const ProtectedRoute = ({ children }) => {
 
 function App() {
   return (
-    <Router>
+    <Router basename={import.meta.env.BASE_URL}>
       <div className="min-vh-100 d-flex flex-column">
         <Navbar />
         <main className="flex-grow-1 p-4">

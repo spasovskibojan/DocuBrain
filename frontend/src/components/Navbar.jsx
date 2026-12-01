@@ -14,7 +14,7 @@ export default function Navbar() {
     <nav className="navbar navbar-expand-lg navbar-dark py-3">
       <div className="container">
         <Link className="navbar-brand fw-bold fs-4 d-flex align-items-center gap-2" to="/">
-          <img src="/favicon.svg" alt="" width={32} height={32} />
+          <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" width={32} height={32} />
           DocuBrain
         </Link>
         
