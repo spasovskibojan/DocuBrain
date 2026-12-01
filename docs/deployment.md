@@ -17,6 +17,34 @@ All settings live in [`backend/app/core/config.py`](../backend/app/core/config.p
 | `RATE_LIMIT_REQUESTS` | 10 | AI requests per user per minute |
 | `CACHE_TTL_SECONDS` | 3600 | Lifetime of cached answers |
 | `MAX_UPLOAD_SIZE_MB` | 20 | Upload size limit |
+| `QDRANT_URL` / `QDRANT_API_KEY` | empty | Hosted Qdrant; when empty, `QDRANT_HOST` / `QDRANT_PORT` are used |
+| `CORS_ORIGINS` | `["*"]` | Allowed frontend origins, as a JSON list |
+| `REGISTRATION_ENABLED` | true | `false` leaves the demo as the only way in |
+| `DAILY_AI_REQUEST_LIMIT` | none | AI requests per day across all users |
+| `DEMO_TEMPLATE_EMAIL` | none | Account whose documents every demo guest gets; enables `POST /api/auth/demo` |
+| `DEMO_GUEST_TTL_HOURS` / `DEMO_GUESTS_PER_DAY` | 24 / 100 | Guest lifetime and daily guest limit |
+
+## Public demo
+
+The hosted demo runs on free tiers:
+
+| Part | Service | Free tier notes |
+|---|---|---|
+| API | Google Cloud Run, 2 GiB, 0–1 instances | Scales to zero; the first request after idle waits for a cold start |
+| Frontend | Cloudflare Pages | Static Vite build with `VITE_DEMO_MODE=true` |
+| PostgreSQL | Neon | Suspends after 5 minutes idle and resumes in about a second |
+| Redis | Upstash | Cache and rate limits |
+| Qdrant | Qdrant Cloud, 1 GB | Suspended after a week without requests |
+| LLM | Groq free plan | No card on file, so usage cannot be billed |
+
+"Try the demo" creates a guest account with a copy of the template account's documents and vectors, so nothing is embedded again. Guests are deleted after `DEMO_GUEST_TTL_HOURS`. Registration is off, and `DAILY_AI_REQUEST_LIMIT` keeps all visitors together under the Groq daily quota.
+
+```powershell
+Copy-Item deploy\backend.env.example deploy\backend.env   # then fill it in
+.\deploy\deploy.ps1 -Project <gcp-project-id>               # image, Cloud Run, sample documents, frontend
+```
+
+Seeding skips files the template already has, so the script can be run again. Two Cloud Scheduler jobs call the health checks every three days, so the free Qdrant cluster is never idle long enough to be suspended.
 
 ## Kubernetes
 

@@ -60,6 +60,9 @@ backend/.model_cache/
 # Kubernetes sensitive overrides
 k8s/secrets-local.yaml
 
+# Cloud deploy secrets
+deploy/backend.env
+
 # Misc
 *.pdf
 
