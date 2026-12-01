@@ -10,6 +10,10 @@
 </p>
 
 <p align="center">
+  <a href="https://spasovskibojan.github.io/DocuBrain/"><b>Live demo</b></a> · <a href="https://www.youtube.com/watch?v=r9romrPRgfE"><b>Demo video</b></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/spasovskibojan/DocuBrain/actions/workflows/main.yml"><img src="https://github.com/spasovskibojan/DocuBrain/actions/workflows/main.yml/badge.svg" alt="CI/CD" /></a>
   <img src="https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white" alt="Python 3.11" />
   <img src="https://img.shields.io/badge/FastAPI-async-009688?logo=fastapi&logoColor=white" alt="FastAPI" />
