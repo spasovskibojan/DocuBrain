@@ -37,6 +37,22 @@ async def ensure_collection_exists(collection_name: str) -> None:
                 SPARSE_VECTOR: models.SparseVectorParams(modifier=models.Modifier.IDF)
             },
         )
+        await ensure_payload_indexes(collection_name)
+
+
+# Fields used in filters. Qdrant Cloud runs in strict mode and rejects filters on fields without an index.
+PAYLOAD_INDEXES = {
+    "document_id": models.PayloadSchemaType.KEYWORD,
+    "chunk_index": models.PayloadSchemaType.INTEGER,
+}
+
+
+async def ensure_payload_indexes(collection_name: str) -> None:
+    """Creating an index that already exists is a no-op, so this is safe to run on existing collections."""
+    for field_name, field_schema in PAYLOAD_INDEXES.items():
+        await qdrant_client.create_payload_index(
+            collection_name=collection_name, field_name=field_name, field_schema=field_schema, wait=True
+        )
 
 async def upsert_document_chunks(
     collection_name: str, 
