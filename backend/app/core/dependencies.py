@@ -68,6 +68,29 @@ async def rate_limit(
             headers={"Retry-After": str(retry_after)},
         )
 
+    await _enforce_daily_ai_limit()
+
+
+SECONDS_PER_DAY = 24 * 60 * 60
+
+
+async def _enforce_daily_ai_limit() -> None:
+    """Caps AI requests across all users, so a public demo cannot exhaust the LLM quota."""
+    if settings.DAILY_AI_REQUEST_LIMIT is None:
+        return
+
+    result = await redis_client.hit_rate_limit("global-ai", SECONDS_PER_DAY)
+    if result is None:
+        return
+
+    count, retry_after = result
+    if count > settings.DAILY_AI_REQUEST_LIMIT:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="The demo has used its AI quota for today. Please try again tomorrow.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
 
 async def auth_rate_limit(request: Request) -> None:
     """

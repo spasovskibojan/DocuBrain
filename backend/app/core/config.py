@@ -20,9 +20,22 @@ class Settings(BaseSettings):
     RATE_LIMIT_REQUESTS: int = 10
     RATE_LIMIT_WINDOW_SECONDS: int = 60
     AUTH_RATE_LIMIT_REQUESTS: int = 10
+    # AI requests across all users per day; None means no cap. Protects the LLM quota on a public demo.
+    DAILY_AI_REQUEST_LIMIT: int | None = None
 
     MAX_UPLOAD_SIZE_MB: int = 20
 
+    CORS_ORIGINS: list[str] = ["*"]
+    REGISTRATION_ENABLED: bool = True
+
+    # Public demo: each visitor gets a temporary guest account with a copy of this user's documents
+    DEMO_TEMPLATE_EMAIL: str | None = None
+    DEMO_GUEST_TTL_HOURS: int = 24
+    DEMO_GUESTS_PER_DAY: int = 100
+
+    # QDRANT_URL (with an API key) points to a hosted cluster and takes precedence over host and port
+    QDRANT_URL: str | None = None
+    QDRANT_API_KEY: str | None = None
     QDRANT_HOST: str = "localhost"
     QDRANT_PORT: int = 6333
 

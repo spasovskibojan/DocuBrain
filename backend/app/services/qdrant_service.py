@@ -8,7 +8,10 @@ from app.core.config import settings
 from app.services.pdf_parser import with_document_title
 
 # cloud_inference lets the Qdrant server compute the BM25 vectors from text
-qdrant_client = AsyncQdrantClient(host=settings.QDRANT_HOST, port=settings.QDRANT_PORT, cloud_inference=True)
+if settings.QDRANT_URL:
+    qdrant_client = AsyncQdrantClient(url=settings.QDRANT_URL, api_key=settings.QDRANT_API_KEY, cloud_inference=True)
+else:
+    qdrant_client = AsyncQdrantClient(host=settings.QDRANT_HOST, port=settings.QDRANT_PORT, cloud_inference=True)
 
 # Output size of all-MiniLM-L6-v2
 VECTOR_SIZE = 384
@@ -86,3 +89,45 @@ async def delete_document_chunks(collection_name: str, document_id: uuid.UUID) -
             )
         )
     )
+
+
+COPY_BATCH_SIZE = 256
+
+
+async def copy_collection_points(
+    source_collection: str, target_collection: str, document_id_map: dict[str, str]
+) -> None:
+    """
+    Copies all points with their stored vectors into another collection, so nothing is embedded again.
+    document_id_map maps source document ids to the ids of the copied documents.
+    """
+    await ensure_collection_exists(target_collection)
+
+    offset = None
+    while True:
+        points, offset = await qdrant_client.scroll(
+            collection_name=source_collection,
+            limit=COPY_BATCH_SIZE,
+            offset=offset,
+            with_payload=True,
+            with_vectors=True,
+        )
+        if points:
+            await qdrant_client.upsert(
+                collection_name=target_collection,
+                points=[
+                    models.PointStruct(
+                        id=str(uuid.uuid4()),
+                        vector=point.vector,
+                        payload={**point.payload, "document_id": document_id_map[point.payload["document_id"]]},
+                    )
+                    for point in points
+                ],
+            )
+        if offset is None:
+            return
+
+
+async def delete_collection(collection_name: str) -> None:
+    if await qdrant_client.collection_exists(collection_name):
+        await qdrant_client.delete_collection(collection_name)
