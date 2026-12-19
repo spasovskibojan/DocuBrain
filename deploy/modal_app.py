@@ -15,12 +15,14 @@ app = modal.App("docubrain")
 api_image = modal.Image.from_dockerfile(BACKEND_DIR / "Dockerfile", context_dir=BACKEND_DIR)
 
 
-# One container at most bounds the cost; it stops two minutes after the last request
+# One container, always running, so visitors never wait for a cold start. Billing follows the larger of the
+# request and actual usage: small requests keep the idle cost inside the free credit, the limits allow bursts.
 @app.function(
     image=api_image,
     secrets=[modal.Secret.from_name("docubrain")],
-    cpu=1.0,
-    memory=2048,
+    cpu=(0.25, 2.0),
+    memory=(1024, 3072),
+    min_containers=1,
     max_containers=1,
     scaledown_window=120,
     timeout=300,
