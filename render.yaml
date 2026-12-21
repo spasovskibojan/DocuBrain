@@ -1,0 +1,46 @@
+services:
+  - type: web
+    name: docubrain-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: SYNC_DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: QDRANT_URL
+        sync: false
+      - key: QDRANT_API_KEY
+        sync: false
+      - key: SECRET_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        value: '["https://spasovskibojan.github.io"]'
+      - key: REGISTRATION_ENABLED
+        value: "false"
+      - key: DEMO_TEMPLATE_EMAIL
+        value: demo-template@docubrain.internal
+      - key: DEMO_GUEST_TTL_HOURS
+        value: "24"
+      - key: DEMO_GUESTS_PER_DAY
+        value: "100"
+      - key: DAILY_AI_REQUEST_LIMIT
+        value: "500"
+      - key: HYBRID_SEARCH
+        value: "true"
+      - key: LANGFUSE_PUBLIC_KEY
+        sync: false
+      - key: LANGFUSE_SECRET_KEY
+        sync: false
+      - key: LANGFUSE_BASE_URL
+        sync: false
+      - key: LANGFUSE_ENVIRONMENT
+        value: demo

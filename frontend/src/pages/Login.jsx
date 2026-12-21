@@ -15,25 +15,42 @@ function errorMessage(err, fallback) {
 
 // The free host stops the server when idle, so the first visit waits for it to start
 function useServerReady() {
-  const [ready, setReady] = useState(false);
+  const [status, setStatus] = useState('checking');
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
+    let timerId = null;
+
     const poll = async (attempt) => {
       try {
         await api.get('/health/ready');
-        if (!cancelled) setReady(true);
-      } catch {
-        if (!cancelled && attempt < WAKE_MAX_ATTEMPTS) {
-          setTimeout(() => poll(attempt + 1), WAKE_POLL_INTERVAL_MS);
+        if (!cancelled) setStatus('ready');
+      } catch (err) {
+        if (cancelled) return;
+        const httpStatus = err.response?.status;
+        // 404/403/401 mean the host or endpoint is misconfigured/disabled, not waking up
+        if ((httpStatus && httpStatus < 500) || attempt >= WAKE_MAX_ATTEMPTS) {
+          setStatus('unavailable');
+          return;
         }
+        timerId = setTimeout(() => poll(attempt + 1), WAKE_POLL_INTERVAL_MS);
       }
     };
-    poll(1);
-    return () => { cancelled = true; };
-  }, []);
 
-  return ready;
+    poll(1);
+    return () => {
+      cancelled = true;
+      if (timerId) clearTimeout(timerId);
+    };
+  }, [retryKey]);
+
+  const retry = () => {
+    setStatus('checking');
+    setRetryKey((k) => k + 1);
+  };
+
+  return { status, retry };
 }
 
 export default function Login() {
@@ -42,7 +59,8 @@ export default function Login() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
-  const serverReady = useServerReady();
+  const { status: serverStatus, retry: retryServer } = useServerReady();
+  const serverReady = serverStatus === 'ready';
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -87,9 +105,17 @@ export default function Login() {
           <p className="text-secondary">Sign in to your DocuBrain account</p>
         </div>
         
-        {!serverReady && (
+        {serverStatus === 'checking' && (
           <div className="alert alert-info py-2 small">
             Starting the server. Free hosting sleeps when idle, so this can take up to a minute.
+          </div>
+        )}
+        {serverStatus === 'unavailable' && (
+          <div className="alert alert-warning py-2 small d-flex justify-content-between align-items-center gap-2">
+            <span>The demo server is currently unavailable.</span>
+            <button type="button" className="btn btn-sm btn-outline-dark py-0" onClick={retryServer}>
+              Retry
+            </button>
           </div>
         )}
         {error && <div className="alert alert-danger py-2">{error}</div>}

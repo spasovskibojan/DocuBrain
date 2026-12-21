@@ -1,13 +1,16 @@
-# Deploys the public demo: the API to Modal, the frontend to GitHub Pages.
-# Needs Docker Desktop (for seeding), the Modal CLI (logged in), the GitHub CLI (logged in) and Node.
-# App settings are read from deploy/backend.env.
+# Deploys the public demo: the API to a Hugging Face Space (default) or Modal, the frontend to GitHub Pages.
+# Needs Docker Desktop (for seeding), the GitHub CLI (logged in), Node, and either `hf auth login` (write token)
+# or the Modal CLI (when using -Platform modal). App settings are read from deploy/backend.env.
 #
 #   .\deploy\deploy.ps1                                   # everything
+#   .\deploy\deploy.ps1 -Platform modal
 #   .\deploy\deploy.ps1 -Only backend
 #   .\deploy\deploy.ps1 -Only seed -SamplesDir C:\path\to\samples
 
 param(
     [ValidateSet("all", "backend", "seed", "frontend")][string]$Only = "all",
+    [ValidateSet("render", "huggingface", "modal")][string]$Platform = "render",
+    [string]$ApiUrl = "",
     [string]$SamplesDir = "",
     [string]$Modal = "$env:LOCALAPPDATA\docubrain-deploy-venv\Scripts\modal.exe"
 )
@@ -16,12 +19,14 @@ $SecretName = "docubrain"
 $AppName = "docubrain"
 $SeedImage = "docubrain-backend:demo"
 $PagesBranch = "gh-pages"
+$SpaceName = "docubrain"
 
 $Root = Split-Path $PSScriptRoot -Parent
 $EnvFile = Join-Path $PSScriptRoot "backend.env"
 if (-not $SamplesDir) { $SamplesDir = Join-Path $Root "samples" }
 $ModalPython = Join-Path (Split-Path $Modal) "python.exe"
 if (-not (Test-Path $Modal)) { $Modal = "modal"; $ModalPython = "python" }
+$SpaceScript = Join-Path $PSScriptRoot "huggingface\deploy_space.py"
 
 function Assert-Ok($step) {
     if ($LASTEXITCODE -ne 0) { Write-Host "FAILED: $step" -ForegroundColor Red; exit 1 }
@@ -37,15 +42,38 @@ function Get-GitHubRepo {
 }
 
 function Get-ApiUrl {
+    if ($ApiUrl) { return $ApiUrl.TrimEnd('/') }
+    if ($Platform -eq "render") {
+        Write-Host "FAILED: pass -ApiUrl https://<your-service>.onrender.com when using -Platform render" -ForegroundColor Red
+        exit 1
+    }
+    if ($Platform -eq "huggingface") {
+        $url = & $ModalPython $SpaceScript url --space $SpaceName
+        Assert-Ok "read Space URL"
+        return $url.Trim()
+    }
     $url = & $ModalPython -c "import modal; print(modal.Function.from_name('$AppName', 'api').get_web_url())"
     Assert-Ok "read API URL"
     return $url.Trim()
 }
 
+function Get-PagesOrigin($repo) {
+    return "https://$($repo.Owner.ToLower()).github.io"
+}
+
+function Deploy-Space($repo) {
+    & $ModalPython -m pip install -q huggingface_hub
+    Assert-Ok "install huggingface_hub"
+
+    Write-Host "Deploying the API to the Hugging Face Space (the first build takes about 10 minutes)..." -ForegroundColor Cyan
+    & $ModalPython $SpaceScript deploy --space $SpaceName --env-file $EnvFile --cors-origin (Get-PagesOrigin $repo)
+    Assert-Ok "Space deploy"
+}
+
 function Deploy-Backend($repo) {
     Write-Host "Updating the Modal secret..." -ForegroundColor Cyan
     $dotenv = Join-Path ([System.IO.Path]::GetTempPath()) "docubrain-$([guid]::NewGuid()).env"
-    $lines = @(Get-Content $EnvFile) + "CORS_ORIGINS=[`"https://$($repo.Owner.ToLower()).github.io`"]"
+    $lines = @(Get-Content $EnvFile) + "CORS_ORIGINS=[`"$(Get-PagesOrigin $repo)`"]"
     # Windows PowerShell adds a byte order mark to UTF-8 files, which breaks the first key
     [System.IO.File]::WriteAllLines($dotenv, [string[]]$lines, (New-Object System.Text.UTF8Encoding $false))
     try {
@@ -119,7 +147,9 @@ if (-not (Test-Path $EnvFile)) {
 }
 
 $repo = Get-GitHubRepo
-if ($Only -in @("all", "backend")) { Deploy-Backend $repo }
+if ($Only -in @("all", "backend")) {
+    if ($Platform -eq "huggingface") { Deploy-Space $repo } else { Deploy-Backend $repo }
+}
 if ($Only -in @("all", "seed")) { Seed-Demo }
 if ($Only -in @("all", "frontend")) { Deploy-Frontend $repo }
 
