@@ -3,6 +3,9 @@ import { Send, Bot, User, FileText, Trash2 } from 'lucide-react';
 import Markdown from '../components/Markdown';
 import api from '../services/api';
 
+const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
+const SLOW_ANSWER_MS = 5000;
+
 export default function Chat() {
   const [messages, setMessages] = useState([
     { role: 'ai', content: 'Hello! Ask me anything about the documents you uploaded.', sources: null }
@@ -10,6 +13,8 @@ export default function Chat() {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [documents, setDocuments] = useState([]);
+  const [sampleQuestions, setSampleQuestions] = useState([]);
+  const [isSlow, setIsSlow] = useState(false);
   const [selectedDocId, setSelectedDocId] = useState('');
   const endOfMessagesRef = useRef(null);
 
@@ -18,6 +23,11 @@ export default function Chat() {
     api.get('/documents/')
       .then(res => setDocuments(res.data.documents || []))
       .catch(err => console.error('Failed to load documents', err));
+    if (DEMO_MODE) {
+      api.get('/query/samples')
+        .then(res => setSampleQuestions(res.data || []))
+        .catch(err => console.error('Failed to load sample questions', err));
+    }
   }, []);
 
   const fetchHistory = async () => {
@@ -54,19 +64,23 @@ export default function Chat() {
     endOfMessagesRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  const handleSend = async (e) => {
+  const handleSend = (e) => {
     e.preventDefault();
     if (!input.trim()) return;
 
-    const userMessage = input;
     setInput('');
+    sendMessage(input, selectedDocId || null);
+  };
+
+  const sendMessage = async (userMessage, documentId) => {
     setMessages(prev => [...prev, { role: 'user', content: userMessage, sources: null }]);
     setLoading(true);
+    const slowTimer = setTimeout(() => setIsSlow(DEMO_MODE), SLOW_ANSWER_MS);
 
     try {
       const response = await api.post('/query/ask', {
         question: userMessage,
-        document_id: selectedDocId || null
+        document_id: documentId
       });
 
       setMessages(prev => [
@@ -80,6 +94,8 @@ export default function Chat() {
     } catch (err) {
       setMessages(prev => [...prev, { role: 'ai', content: 'Sorry, I encountered an error answering that.', sources: null }]);
     } finally {
+      clearTimeout(slowTimer);
+      setIsSlow(false);
       setLoading(false);
     }
   };
@@ -143,6 +159,7 @@ export default function Chat() {
                 <div className="spinner-grow spinner-grow-sm me-1" role="status"></div>
                 <div className="spinner-grow spinner-grow-sm me-1" role="status"></div>
                 <div className="spinner-grow spinner-grow-sm" role="status"></div>
+                {isSlow && <div className="small mt-2">This demo runs on a small free server, so a new question can take up to a minute.</div>}
               </div>
             </div>
           )}
@@ -150,6 +167,21 @@ export default function Chat() {
         </div>
 
         <div className="p-3 border-top" style={{backgroundColor: '#f1f5f9', borderColor: 'var(--border-color)'}}>
+          {sampleQuestions.length > 0 && (
+            <div className="d-flex flex-wrap gap-2 mb-3">
+              {sampleQuestions.map(question => (
+                <button
+                  key={question}
+                  type="button"
+                  className="btn btn-sm btn-outline-primary rounded-pill text-start"
+                  onClick={() => sendMessage(question, null)}
+                  disabled={loading}
+                >
+                  {question}
+                </button>
+              ))}
+            </div>
+          )}
           <form onSubmit={handleSend} className="d-flex gap-2">
             <input
               type="text"

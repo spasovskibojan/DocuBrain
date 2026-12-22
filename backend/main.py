@@ -12,6 +12,7 @@ from app.core.config import settings
 from app.core.database import engine
 from app.core.redis_client import redis_client
 from app.core.tracing import flush_traces
+from app.services.keep_awake import keep_awake
 from app.services.qdrant_service import qdrant_client
 from app.api.auth import router as auth_router
 from app.api.documents import router as documents_router
@@ -43,7 +44,12 @@ async def lifespan(app: FastAPI):
     await run_migrations()
     await redis_client.connect()
     print("Connected to Redis")
+    keep_awake_task = (
+        asyncio.create_task(keep_awake(settings.RENDER_EXTERNAL_URL)) if settings.RENDER_EXTERNAL_URL else None
+    )
     yield
+    if keep_awake_task:
+        keep_awake_task.cancel()
     flush_traces()
     await redis_client.disconnect()
     print("Disconnected from Redis")
@@ -77,6 +83,12 @@ async def health_check():
         "redis_connected": redis_healthy,
         "version": settings.APP_VERSION,
     }
+
+
+@app.get("/api/health/live", tags=["Health"])
+async def liveness_check():
+    """Liveness: touches no other service, so frequent checks do not use up their free quotas."""
+    return {"status": "alive"}
 
 
 async def _ping_postgres() -> None:

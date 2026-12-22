@@ -33,6 +33,12 @@ class Settings(BaseSettings):
     DEMO_GUEST_TTL_HOURS: int = 24
     DEMO_GUESTS_PER_DAY: int = 100
 
+    # Set by Render. Its free plan stops a service after 15 idle minutes, and all free services of a workspace
+    # share 750 hours a month, so the demo stays awake only between these hours (UTC)
+    RENDER_EXTERNAL_URL: str | None = None
+    KEEP_AWAKE_START_HOUR: int = 7
+    KEEP_AWAKE_END_HOUR: int = 23
+
     # QDRANT_URL (with an API key) points to a hosted cluster and takes precedence over host and port
     QDRANT_URL: str | None = None
     QDRANT_API_KEY: str | None = None

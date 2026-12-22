@@ -1,9 +1,11 @@
 """
-Loads the sample PDFs into the demo template account that every demo guest copies.
+Loads the sample PDFs into the demo template account that every demo guest copies, and runs the sample questions
+through the real pipeline so guests get those answers instantly.
 
     python -m scripts.seed_demo /path/to/samples
 
-Files the template already has are skipped, so the script can be run again after adding samples.
+Files and questions the template already has are skipped. Loading a new file drops the prepared answers, because
+they no longer match the library, and prepares them again.
 """
 import asyncio
 import io
@@ -12,16 +14,30 @@ import sys
 from pathlib import Path
 
 from fastapi import UploadFile
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.api.documents import upload_document
+from app.api.query import ask_question
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, engine
 from app.core.redis_client import redis_client
 from app.core.security import hash_password
 from app.models.document import Document
+from app.models.query_history import QueryHistory
 from app.models.user import User
+from app.schemas.query import QueryRequest
+from app.services.demo import collection_for, create_guest
+from app.services.qdrant_service import delete_collection
 from main import run_migrations
+
+
+SAMPLE_QUESTIONS = [
+    "How did the monthly fee change between the 2025 and 2026 Summit agreements?",
+    "Which of our invoices has the largest total, and how much is it?",
+    "What caused the after-hours incident on June 8, 2026?",
+    "What was Lumen Analytics' revenue in 2025?",
+    "What is the CEO's salary at Lumen Analytics?",
+]
 
 
 async def get_or_create_template(db) -> User:
@@ -42,6 +58,27 @@ async def get_or_create_template(db) -> User:
     return template
 
 
+async def prepare_answers(db, template: User) -> None:
+    answered = set(await db.scalars(select(QueryHistory.question).where(QueryHistory.user_id == template.id)))
+    missing = [question for question in SAMPLE_QUESTIONS if question not in answered]
+    if not missing:
+        return
+
+    guest = await create_guest(db)
+    try:
+        for question in missing:
+            response = await ask_question(request=QueryRequest(question=question), current_user=guest, db=db)
+            # Moving the row also leaves the guest without history, so the next question is not read as a follow-up
+            row = await db.get(QueryHistory, response.query_id)
+            row.user_id = template.id
+            await db.commit()
+            print(f"answered {question}\n         {response.answer}")
+    finally:
+        await delete_collection(collection_for(guest.id))
+        await db.delete(guest)
+        await db.commit()
+
+
 async def seed(samples_dir: Path) -> None:
     await run_migrations()
     await redis_client.connect()
@@ -57,8 +94,11 @@ async def seed(samples_dir: Path) -> None:
                     continue
                 data = pdf.read_bytes()
                 upload = UploadFile(file=io.BytesIO(data), filename=pdf.name, size=len(data))
+                await db.execute(delete(QueryHistory).where(QueryHistory.user_id == template.id))
                 document = await upload_document(current_user=template, db=db, file=upload)
                 print(f"loaded {pdf.name}: {document.chunk_count} chunks")
+
+            await prepare_answers(db, template)
     finally:
         await redis_client.disconnect()
         await engine.dispose()

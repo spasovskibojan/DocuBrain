@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.security import hash_password
 from app.models.document import Document
+from app.models.query_history import QueryHistory
 from app.models.user import User
 from app.services.qdrant_service import copy_collection_points, delete_collection
 
@@ -34,6 +35,34 @@ async def get_template_user(db: AsyncSession) -> User:
     if template is None:
         raise DemoUnavailableError("The demo documents have not been loaded yet.")
     return template
+
+
+async def get_sample_answers(db: AsyncSession, user: User) -> dict[str, dict]:
+    """
+    Answers the pipeline already gave to the template user, keyed by question. They hold only while the guest has
+    exactly the template's documents, so a guest who uploads or deletes one gets none.
+    """
+    if not settings.DEMO_TEMPLATE_EMAIL or not user.email.endswith(f"@{GUEST_EMAIL_DOMAIN}"):
+        return {}
+
+    template_id = await db.scalar(select(User.id).where(User.email == settings.DEMO_TEMPLATE_EMAIL))
+    template_files = await db.scalars(select(Document.filename).where(Document.user_id == template_id))
+    guest_rows = await db.execute(select(Document.filename, Document.id).where(Document.user_id == user.id))
+    guest_documents = [(filename, str(document_id)) for filename, document_id in guest_rows.all()]
+    if sorted(template_files.all()) != sorted(filename for filename, _ in guest_documents):
+        return {}
+
+    ids_by_name = dict(guest_documents)
+    history = await db.scalars(
+        select(QueryHistory).where(QueryHistory.user_id == template_id).order_by(QueryHistory.created_at)
+    )
+    return {
+        row.question: {
+            "answer": row.answer,
+            "sources": [{**s, "document_id": ids_by_name[s["document_name"]]} for s in row.source_chunks or []],
+        }
+        for row in history.all()
+    }
 
 
 async def delete_expired_guests(db: AsyncSession) -> None:

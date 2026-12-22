@@ -1,4 +1,4 @@
-# Deploys the public demo: the API to a Hugging Face Space (default) or Modal, the frontend to GitHub Pages.
+# Deploys the public demo: the API to Render (default), a Hugging Face Space or Modal, the frontend to GitHub Pages.
 # Needs Docker Desktop (for seeding), the GitHub CLI (logged in), Node, and either `hf auth login` (write token)
 # or the Modal CLI (when using -Platform modal). App settings are read from deploy/backend.env.
 #
@@ -148,7 +148,11 @@ if (-not (Test-Path $EnvFile)) {
 
 $repo = Get-GitHubRepo
 if ($Only -in @("all", "backend")) {
-    if ($Platform -eq "huggingface") { Deploy-Space $repo } else { Deploy-Backend $repo }
+    switch ($Platform) {
+        "render" { Write-Host "Render builds the pushed deploy-render branch itself (see render.yaml)." -ForegroundColor Cyan }
+        "huggingface" { Deploy-Space $repo }
+        "modal" { Deploy-Backend $repo }
+    }
 }
 if ($Only -in @("all", "seed")) { Seed-Demo }
 if ($Only -in @("all", "frontend")) { Deploy-Frontend $repo }

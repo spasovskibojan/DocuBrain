@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.core.redis_client import redis_client
 from app.models.document import Document
+from app.models.query_history import QueryHistory
 from app.models.user import User
 from app.services import demo as demo_service
 
@@ -16,6 +17,7 @@ pytestmark = pytest.mark.asyncio
 
 PASSWORD = "Str0ngPassw0rd"
 SAMPLE_FILES = ["contract.pdf", "invoice.pdf"]
+SAMPLE_QUESTION = "What is the total?"
 
 
 @pytest.fixture
@@ -77,6 +79,48 @@ async def test_demo_guest_gets_copy_of_template_documents(client, template, fake
     assert source == demo_service.collection_for(template.id)
     assert target == demo_service.collection_for(guest_id)
     assert set(id_map.values()) == {d["id"] for d in library.json()["documents"]}
+
+
+async def _add_sample_answer(template):
+    async with AsyncSessionLocal() as db:
+        db.add(QueryHistory(
+            user_id=template.id,
+            question=SAMPLE_QUESTION,
+            answer="It is 100 [1].",
+            source_chunks=[{
+                "document_id": str(uuid.uuid4()), "document_name": "invoice.pdf", "page_number": 1,
+                "chunk_text": "Total 100", "relevance_score": 5.0,
+            }],
+        ))
+        await db.commit()
+
+
+async def test_guest_gets_prepared_answer_with_own_document_ids(client, template, fake_qdrant):
+    await _add_sample_answer(template)
+    token = (await _start_demo(client)).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    samples = await client.get("/api/query/samples", headers=headers)
+    assert samples.json() == [SAMPLE_QUESTION]
+
+    response = await client.post("/api/query/ask", json={"question": SAMPLE_QUESTION}, headers=headers)
+    assert response.status_code == 200
+    assert response.json()["answer"] == "It is 100 [1]."
+    assert response.json()["from_cache"] is True
+    library = (await client.get("/api/documents/", headers=headers)).json()["documents"]
+    invoice_id = next(d["id"] for d in library if d["filename"] == "invoice.pdf")
+    assert response.json()["sources"][0]["document_id"] == invoice_id
+
+
+async def test_prepared_answers_stop_when_guest_library_changes(client, template, fake_qdrant):
+    await _add_sample_answer(template)
+    guest = (await _start_demo(client)).json()
+    async with AsyncSessionLocal() as db:
+        db.add(Document(user_id=uuid.UUID(guest["user"]["id"]), filename="new.pdf", qdrant_collection="x"))
+        await db.commit()
+
+    samples = await client.get("/api/query/samples", headers={"Authorization": f"Bearer {guest['access_token']}"})
+    assert samples.json() == []
 
 
 async def test_expired_guests_are_deleted_with_their_vectors(client, template, fake_qdrant):

@@ -14,6 +14,7 @@ from app.models.document import Document
 from app.models.query_history import QueryHistory
 from app.models.user import User
 from app.schemas.query import QueryHistoryResponse, QueryRequest, QueryResponse
+from app.services.demo import get_sample_answers
 from app.services.rag_pipeline import condense_question, rag_app, reformat_answer
 
 logger = logging.getLogger(__name__)
@@ -38,6 +39,25 @@ async def ask_question(
         )
         if owned.scalar_one_or_none() is None:
             raise HTTPException(status_code=404, detail="Document not found")
+
+    sample = None if request.document_id else (await get_sample_answers(db, current_user)).get(request.question)
+    if sample:
+        db_query = QueryHistory(
+            user_id=current_user.id,
+            question=request.question,
+            answer=sample["answer"],
+            source_chunks=sample["sources"],
+            from_cache=True
+        )
+        db.add(db_query)
+        await db.commit()
+        await db.refresh(db_query)
+        return QueryResponse(
+            answer=sample["answer"],
+            sources=sample["sources"],
+            from_cache=True,
+            query_id=db_query.id
+        )
 
     recent = await db.execute(
         select(QueryHistory)
@@ -158,6 +178,14 @@ async def ask_question(
         from_cache=False,
         query_id=db_query.id
     )
+
+@router.get("/samples", response_model=list[str])
+async def get_sample_questions(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)]
+):
+    """Questions a demo guest can ask with an answer already prepared."""
+    return list(await get_sample_answers(db, current_user))
 
 @router.get("/history", response_model=list[QueryHistoryResponse])
 async def get_query_history(

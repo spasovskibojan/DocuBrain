@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { Upload as UploadIcon, FileText, CheckCircle } from 'lucide-react';
 import api from '../services/api';
 
+const MAX_FILE_SIZE_MB = import.meta.env.VITE_DEMO_MODE === 'true' ? 2 : 20;
+
 export default function Upload() {
   const [file, setFile] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -80,7 +82,7 @@ export default function Upload() {
                 <>
                   <UploadIcon size={48} className="text-secondary mb-3 opacity-50" />
                   <h5>Click to select PDF</h5>
-                  <p className="text-secondary small mb-0">Max file size 20MB</p>
+                  <p className="text-secondary small mb-0">Max file size {MAX_FILE_SIZE_MB}MB</p>
                 </>
               )}
             </div>
