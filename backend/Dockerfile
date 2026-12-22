@@ -18,7 +18,9 @@ RUN pip install --upgrade pip \
     && pip install --no-cache-dir -r requirements.txt
 
 # Bake the ONNX models into the image so containers start fast and stay offline
-RUN python -c "import os; from fastembed import TextEmbedding; from fastembed.rerank.cross_encoder import TextCrossEncoder; d=os.environ['FASTEMBED_CACHE_PATH']; TextEmbedding('sentence-transformers/all-MiniLM-L6-v2', cache_dir=d, threads=1); TextCrossEncoder('Xenova/ms-marco-MiniLM-L-6-v2', cache_dir=d, threads=1)"
+COPY app/core/config.py app/core/config.py
+COPY app/services/model_runtime.py app/services/model_runtime.py
+RUN SECRET_KEY=build python -c "from app.services.model_runtime import get_embedding_model, get_reranker_model; get_embedding_model(); get_reranker_model()"
 ENV HF_HUB_OFFLINE=1
 
 COPY . /app/

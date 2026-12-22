@@ -10,8 +10,13 @@ from app.core.config import settings
 
 def parse_pdf_pages(file_bytes: bytes) -> List[str]:
     """Extracts the text of every page of a PDF file in memory."""
+    pages: List[str] = []
     with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
-        return [page.extract_text() or "" for page in pdf.pages]
+        for page in pdf.pages:
+            pages.append(page.extract_text() or "")
+            # Parsed pages stay cached until closed, which adds up on long documents
+            page.close()
+    return pages
 
 
 def chunk_text(text: str) -> List[str]:

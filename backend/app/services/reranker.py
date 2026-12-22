@@ -1,6 +1,6 @@
 from typing import List
 
-from app.services.model_runtime import get_reranker_model, model_lock
+from app.services.model_runtime import INFERENCE_BATCH_SIZE, get_reranker_model, model_lock
 from app.services.pdf_parser import with_document_title
 
 
@@ -16,7 +16,7 @@ def rerank_documents(query: str, documents: List[dict], top_k: int = 5) -> List[
 
     with model_lock:
         model = get_reranker_model()
-        scores = list(model.rerank(query, texts, batch_size=4))
+        scores = list(model.rerank(query, texts, batch_size=INFERENCE_BATCH_SIZE))
 
     for i, doc in enumerate(documents):
         doc["relevance_score"] = float(scores[i])
