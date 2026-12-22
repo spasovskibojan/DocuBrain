@@ -38,7 +38,12 @@ export default function Extractor() {
 
     try {
       const response = await api.post(`/workflows/extract-invoice?document_id=${selectedDocId}`);
-      setResults(response.data);
+      const hasInvoiceData = Object.values(response.data).some(Boolean);
+      if (hasInvoiceData) {
+        setResults(response.data);
+      } else {
+        setError('No invoice data found. This document does not look like an invoice, so please select another one.');
+      }
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to extract data. Ensure the document is an invoice.');
     } finally {

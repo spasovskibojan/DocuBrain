@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL: str = "all-MiniLM-L6-v2"
     RERANKER_MODEL: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 
+    # Optional service that runs both models (see inference/); without it, or when it fails, they run in this process
+    INFERENCE_URL: str | None = None
+    INFERENCE_TOKEN: str = ""
+
     # all-MiniLM-L6-v2 truncates input at 256 tokens (~1000 characters)
     CHUNK_SIZE: int = 900
     CHUNK_OVERLAP: int = 150
