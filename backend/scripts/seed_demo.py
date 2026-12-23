@@ -67,21 +67,25 @@ async def prepare_answers(db, template: User, refresh: bool) -> None:
         return
 
     guest = await create_guest(db)
+    guest_collection = collection_for(guest.id)
     try:
         for question in missing:
-            response = await ask_question(request=QueryRequest(question=question), current_user=guest, db=db)
+            # Guests are served the prepared answer while it exists. It is removed in the transaction that saves the
+            # new one, so a failed request keeps it.
             await db.execute(
                 delete(QueryHistory)
                 .where(QueryHistory.user_id == template.id)
                 .where(QueryHistory.question == question)
             )
+            response = await ask_question(request=QueryRequest(question=question), current_user=guest, db=db)
             # Moving the row also leaves the guest without history, so the next question is not read as a follow-up
             row = await db.get(QueryHistory, response.query_id)
             row.user_id = template.id
             await db.commit()
             print(f"answered {question}\n         {response.answer}")
     finally:
-        await delete_collection(collection_for(guest.id))
+        await db.rollback()
+        await delete_collection(guest_collection)
         await db.delete(guest)
         await db.commit()
 
