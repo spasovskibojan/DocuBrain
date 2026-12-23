@@ -108,7 +108,7 @@ flowchart LR
     NA --> E
 ```
 
-Dense search finds passages by meaning ("payment deadline" matches "due within 30 days"). BM25 finds exact terms that embeddings handle poorly, such as invoice numbers and company names. Both run in a single Qdrant query and are merged with Reciprocal Rank Fusion before the cross-encoder picks the final five.
+Dense search finds passages by meaning ("payment deadline" matches "due within 30 days"). BM25 finds exact terms that embeddings handle poorly, such as invoice numbers and company names. Both run in a single Qdrant query and are merged with Reciprocal Rank Fusion before the cross-encoder picks the final eight.
 
 ### Workflows
 
@@ -169,7 +169,8 @@ Create a `.env` file in the project root:
 
 ```env
 GROQ_API_KEY=your_key_here
-SECRET_KEY=any_long_random_string
+# Signs the login tokens. Generate one: python -c "import secrets; print(secrets.token_hex(32))"
+SECRET_KEY=
 
 # Optional: tracing in Langfuse Cloud
 LANGFUSE_PUBLIC_KEY=pk-lf-...
@@ -198,7 +199,7 @@ To run the whole stack on a local Kubernetes cluster instead, see [docs/deployme
 docker compose exec backend pytest tests/ -v
 ```
 
-86 tests run against a real PostgreSQL database, with Qdrant and the LLM replaced by fakes, so the suite needs no API keys. They cover auth and rate limiting, upload validation, isolation between users, RAG routing and hybrid search, citation checks, quota handling, hostile PDFs, and the retry logic of the invoice extractor. GitHub Actions runs them with the frontend lint and build on every push and pull request, then builds and pushes the Docker images on `main`.
+89 tests run against a real PostgreSQL database, with Qdrant and the LLM replaced by fakes, so the suite needs no API keys. They cover auth and rate limiting, upload validation, isolation between users, RAG routing and hybrid search, citation checks, quota handling, hostile PDFs, and the retry logic of the invoice extractor. GitHub Actions runs them with the frontend lint and build on every push and pull request, then builds and pushes the Docker images on `main`.
 
 ---
 
@@ -214,8 +215,8 @@ The `eval/` folder measures answer quality on a golden set of 33 questions over 
 |---|---|---|---|---|
 | Dense | 0.50 | 0.80 | 0.93 | 0.88 |
 | BM25 | 0.73 | 0.87 | 0.97 | 0.92 |
-| **Hybrid (used)** | 0.67 | **0.97** | **1.00** | **0.98** |
-| Hybrid + reranker | 0.70 | 0.83 | 1.00 | 0.91 |
+| Hybrid, before reranking | 0.67 | 0.97 | 1.00 | 0.98 |
+| **Hybrid + reranker (used)** | 0.70 | **0.83** | **1.00** | **0.91** |
 
 The first run showed that questions like "What uptime did Summit guarantee in the 2025 agreement?" failed because the chunk with the answer never mentions 2025. Adding the document title to the search text fixed that.
 
@@ -234,12 +235,14 @@ The first run showed that questions like "What uptime did Summit guarantee in th
 | Answer accuracy (RAGAS) | 0.93 |
 | Latency p50 / p95 | 8.6 s / 12.1 s |
 
+Measured on 2026-11-13 with 5 passages per answer; the app now sends 8.
+
 What the eval caught:
 
 - **Mixed-up contracts.** Asked about the 2025 notice period, the model answered with the 2026 value, although the right chunk was retrieved. The prompt did not say which file each passage came from, so two near-identical contracts looked the same. Passages are now grouped under their file name.
 - **Clause numbers as citations.** On contracts, the model sometimes cited section numbers like `[7.1]` instead of passage numbers. A prompt rule fixed most cases; one cross-document question still sometimes lists its sources in words instead of `[n]`.
 - **Citations to the wrong passage.** Counting citation markers hid that 7 of 29 cited answers pointed to a passage without the fact. The eval now checks the cited text itself. Applying the citation check to those same answers leaves 1 of 29. With the new prompt, a full run on the smaller fallback model (`gpt-oss-20b`) had 29 of 30 answers fully supported. The main model has only been re-tested on four of the questions that failed, all correct now; the table above is from before the change.
-- **The judge had the same blind spot.** All 4 answers with faithfulness 0 are correct contract answers. The judge received the chunks without file names, so it could not confirm that a clause belongs to "the 2025 agreement". The judge now gets the same document names as the answer model: 15 answers re-judged this way all scored 1.0, and one of the four zeros went from 0 to 1.0. A full re-run with names did not fit in the Groq daily limit, so the table shows the first run.
+- **The judge had the same blind spot.** All 4 answers with faithfulness 0 are correct contract answers. The judge received the chunks without file names, so it could not confirm that a clause belongs to "the 2025 agreement". The judge now gets the same document names as the answer model. The Groq daily limit stopped the re-run after 15 answers; all scored 1.0, as they did before. The four zeros have not been re-judged yet, so the table shows the first run.
 
 Answer accuracy is below 1.0 for 7 answers. Six are correct but leave out an extra detail of the reference, such as the 10.1% tax rate next to the tax amount; the seventh adds a difference ($250) that the reference does not state. One cross-document question could not be judged for faithfulness because its prompt exceeds the free-tier request size.
 
@@ -247,7 +250,7 @@ Limitations of this eval:
 
 - 30 answerable questions over 31 chunks is a small set, so one question moves a score by about 3 points.
 - The title fix was designed after seeing the failing questions and measured on the same questions, so the gain is likely smaller on new data.
-- The reranker lowers Hit@1 on this small corpus. Answers are not affected because the model receives the top 8 chunks and the right one is always among them, but the reranker should be re-evaluated on a larger document set.
+- The reranker lowers Hit@1 from 0.97 to 0.83 on this small corpus. The right chunk is still always in the top 8 that the model receives (Hit@8 = 1.00). With only 31 chunks the reranker sees all of them, so it should be re-evaluated on a larger document set.
 - The sample documents are not included in the repository. To run the eval on your own documents, update `eval/dataset.json` and pass `--docs`.
 
 ```bash

@@ -14,6 +14,7 @@ from app.models.document import Document
 from app.models.query_history import QueryHistory
 from app.models.user import User
 from app.schemas.query import QueryHistoryResponse, QueryRequest, QueryResponse
+from app.services.citations import correct_citations
 from app.services.demo import get_sample_answers
 from app.services.llm import llm_http_error
 from app.services.rag_pipeline import condense_question, rag_app, reformat_answer
@@ -83,8 +84,14 @@ async def ask_question(
             except Exception as e:
                 logger.exception("Reformatting the previous answer failed")
                 raise llm_http_error(e, "AI pipeline failed.")
-            trace.set_output(answer)
             sources_data = history_rows[-1].source_chunks or []
+            answer = correct_citations(
+                answer,
+                history_rows[-1].question,
+                [source["chunk_text"] for source in sources_data],
+                [source["document_id"] for source in sources_data],
+            )
+            trace.set_output(answer)
             db_query = QueryHistory(
                 user_id=current_user.id,
                 document_id=request.document_id,

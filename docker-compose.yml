@@ -56,7 +56,7 @@ services:
       - REDIS_URL=redis://:${REDIS_PASSWORD:-redis_secret}@redis:6379/0
       - QDRANT_HOST=qdrant
       - QDRANT_PORT=6333
-      - SECRET_KEY=${SECRET_KEY:-docubrain_super_secret_dev_key}
+      - SECRET_KEY=${SECRET_KEY:?add it to .env, see Getting started in README.md}
       - GROQ_API_KEY=${GROQ_API_KEY}
       - HYBRID_SEARCH=${HYBRID_SEARCH:-true}
       - GROQ_ANSWER_FALLBACK=${GROQ_ANSWER_FALLBACK:-true}

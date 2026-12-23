@@ -1,5 +1,10 @@
+import uuid
+
 import pytest
 
+from app.api import query
+from app.core.database import AsyncSessionLocal
+from app.models.query_history import QueryHistory
 from app.services.citations import correct_citations, labels_to_numbers
 
 FEES = "3.1 The Client will pay a fixed monthly fee of $3,200.00 for the services."
@@ -49,3 +54,35 @@ def test_number_without_a_passage_is_removed():
 def test_table_cells_are_checked_with_their_row_label():
     answer = "| Item | 2025 |\n|---|---|\n| Termination for convenience | 60 days[1] |"
     assert _correct(answer).endswith("| 60 days[2] |")
+
+
+@pytest.mark.asyncio
+async def test_reformatted_answer_is_checked_against_the_previous_sources(client, monkeypatch):
+    credentials = {"email": f"user_{uuid.uuid4().hex[:8]}@example.com", "password": "Str0ngPassw0rd"}
+    user_id = (await client.post("/api/auth/register", json=credentials)).json()["id"]
+    token = (await client.post("/api/auth/login", json=credentials)).json()["access_token"]
+    sources = [
+        {"document_id": document, "document_name": "msa.pdf", "page_number": 1, "chunk_text": text, "relevance_score": 1.0}
+        for document, text in zip(DOCUMENTS, PASSAGES)
+    ]
+    async with AsyncSessionLocal() as db:
+        db.add(QueryHistory(
+            user_id=uuid.UUID(user_id), question="What is the fee?", answer="The fee was $3,200.00[1].", source_chunks=sources
+        ))
+        await db.commit()
+
+    async def is_reformat(question, history, config):
+        return question, True
+
+    async def reply(previous_answer, request, config):
+        return "Fee: $3,200.00 [2][12]."
+
+    monkeypatch.setattr(query, "condense_question", is_reformat)
+    monkeypatch.setattr(query, "reformat_answer", reply)
+    headers = {"Authorization": f"Bearer {token}"}
+    response = await client.post("/api/query/ask", json={"question": "Make it shorter"}, headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()["answer"] == "Fee: $3,200.00[1]."
+    history = (await client.get("/api/query/history", headers=headers)).json()
+    assert history[-1]["answer"] == "Fee: $3,200.00[1]."
