@@ -1,5 +1,12 @@
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { LogOut, LayoutDashboard, Upload, MessageSquare, Zap } from 'lucide-react';
+
+const LINKS = [
+  { to: '/dashboard', label: 'Library', Icon: LayoutDashboard },
+  { to: '/workflows', label: 'AI Tools', Icon: Zap },
+  { to: '/upload', label: 'Upload', Icon: Upload },
+  { to: '/chat', label: 'AI Chat', Icon: MessageSquare },
+];
 
 export default function Navbar() {
   const navigate = useNavigate();
@@ -11,7 +18,7 @@ export default function Navbar() {
   };
 
   return (
-    <nav className="navbar navbar-expand-lg navbar-dark py-3">
+    <nav className="navbar navbar-dark py-3">
       <div className="container">
         <Link className="navbar-brand fw-bold fs-4 d-flex align-items-center gap-2" to="/">
           <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" width={32} height={32} />
@@ -19,21 +26,14 @@ export default function Navbar() {
         </Link>
         
         {token && (
-          <div className="d-flex align-items-center gap-4">
-            <Link to="/dashboard" className="nav-link text-white d-flex align-items-center gap-2">
-              <LayoutDashboard size={18} /> Library
-            </Link>
-            <Link to="/workflows" className="nav-link text-white d-flex align-items-center gap-2">
-              <Zap size={18} /> AI Tools
-            </Link>
-            <Link to="/upload" className="nav-link text-white d-flex align-items-center gap-2">
-              <Upload size={18} /> Upload
-            </Link>
-            <Link to="/chat" className="nav-link text-white d-flex align-items-center gap-2">
-              <MessageSquare size={18} /> AI Chat
-            </Link>
-            <button onClick={handleLogout} className="btn btn-outline-danger btn-sm d-flex align-items-center gap-2 ms-3">
-              <LogOut size={16} /> Logout
+          <div className="nav-links">
+            {LINKS.map(({ to, label, Icon }) => (
+              <NavLink key={to} to={to} className="nav-link">
+                <Icon size={18} /> {label}
+              </NavLink>
+            ))}
+            <button onClick={handleLogout} className="nav-link btn btn-link">
+              <LogOut size={18} /> Logout
             </button>
           </div>
         )}

@@ -16,16 +16,22 @@ const ProtectedRoute = ({ children }) => {
   return children;
 };
 
+const GuestRoute = ({ children }) => {
+  const token = localStorage.getItem('token');
+  if (token) return <Navigate to="/" replace />;
+  return children;
+};
+
 function App() {
   return (
     <Router basename={import.meta.env.BASE_URL}>
-      <div className="min-vh-100 d-flex flex-column">
+      <div className="app-shell">
         <Navbar />
-        <main className="flex-grow-1 p-4">
+        <main className="app-main">
           <Routes>
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
-            <Route path="/login" element={<Login />} />
-            <Route path="/register" element={<Register />} />
+            <Route path="/login" element={<GuestRoute><Login /></GuestRoute>} />
+            <Route path="/register" element={<GuestRoute><Register /></GuestRoute>} />
             <Route 
               path="/dashboard" 
               element={<ProtectedRoute><Dashboard /></ProtectedRoute>} 
@@ -54,6 +60,7 @@ function App() {
               path="/workflows/diff" 
               element={<ProtectedRoute><Diff /></ProtectedRoute>} 
             />
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>
       </div>

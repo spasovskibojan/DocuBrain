@@ -8,12 +8,19 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from app.core.config import settings
 
 
+class TooManyPagesError(Exception):
+    pass
+
+
 def parse_pdf_pages(file_bytes: bytes) -> List[str]:
     """Extracts the text of every page of a PDF file in memory."""
     pages: List[str] = []
     with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
         for page in pdf.pages:
-            pages.append(page.extract_text() or "")
+            if len(pages) == settings.MAX_DOCUMENT_PAGES:
+                raise TooManyPagesError
+            # Postgres cannot store NUL characters, which some PDFs contain
+            pages.append((page.extract_text() or "").replace("\x00", ""))
             # Parsed pages stay cached until closed, which adds up on long documents
             page.close()
     return pages

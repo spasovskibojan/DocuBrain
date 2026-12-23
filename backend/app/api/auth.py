@@ -7,8 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.dependencies import SECONDS_PER_DAY, auth_rate_limit
-from app.core.redis_client import redis_client
+from app.core.dependencies import auth_rate_limit, demo_guest_limit
 from app.core.security import create_access_token, hash_password, verify_password
 from app.models.user import User
 from app.schemas.user import LoginRequest, TokenResponse, UserCreate, UserResponse
@@ -82,16 +81,9 @@ async def login(
     }
 
 
-@router.post("/demo", response_model=TokenResponse, dependencies=[Depends(auth_rate_limit)])
+@router.post("/demo", response_model=TokenResponse, dependencies=[Depends(auth_rate_limit), Depends(demo_guest_limit)])
 async def start_demo(db: Annotated[AsyncSession, Depends(get_db)]):
     """Create a temporary guest account with the sample documents and return its token."""
-    created_today = await redis_client.hit_rate_limit("demo-guests", SECONDS_PER_DAY)
-    if created_today and created_today[0] > settings.DEMO_GUESTS_PER_DAY:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="The demo has reached its daily limit. Please try again tomorrow.",
-        )
-
     try:
         guest = await create_guest(db)
     except DemoUnavailableError as e:

@@ -14,6 +14,8 @@ class FakeLocalReranker:
 
 @pytest.fixture
 def service(monkeypatch):
+    monkeypatch.setattr(inference_client, "_unavailable_until", 0.0)
+
     def use(handler):
         real_client = httpx.Client
         monkeypatch.setattr(settings, "INFERENCE_URL", "http://inference")
@@ -43,6 +45,19 @@ def test_scores_come_from_the_service(service):
 def test_local_model_is_used_when_the_service_fails(service, response):
     service(lambda request: response)
     assert _ranked_texts() == ["first", "second"]
+
+
+def test_service_is_not_asked_again_right_after_a_failure(service):
+    calls = []
+
+    def failing(request):
+        calls.append(request)
+        return httpx.Response(500)
+
+    service(failing)
+    _ranked_texts()
+    _ranked_texts()
+    assert len(calls) == 1
 
 
 def test_long_inputs_are_split_and_keep_their_order(service):

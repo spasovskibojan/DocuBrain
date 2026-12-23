@@ -28,7 +28,7 @@
 
 **Document chat**
 - Ask questions across all your documents or scope the chat to a single one.
-- Answers carry inline `[n]` citations; each one links to the source passage with its file name and page number.
+- Answers carry inline `[n]` citations; clicking one opens the source passage with its file name and page number. Every citation is checked against the text of the passage before the answer is returned.
 - If retrieval finds nothing relevant, the assistant says so instead of answering from general knowledge.
 - Follow-up questions work: "what about the second one?" is rewritten into a standalone question using the last turns of the conversation, and requests like "make it shorter" reformat the previous answer without a new search.
 
@@ -39,7 +39,9 @@
 
 **Platform**
 - JWT authentication; every user has an isolated vector collection and can only read or delete their own documents.
-- Per-user rate limiting on AI endpoints and per-IP limiting on login and registration.
+- Per-user rate limiting on AI endpoints and uploads, per-IP limiting on login and registration, and daily caps for the public demo.
+- Uploaded PDFs are parsed in a child process with memory and time limits, so a malicious file cannot take the server down.
+- When the answer model is out of quota, the smaller model answers instead; if both are, the user is told when to try again.
 - Repeated questions are answered from a Redis cache, invalidated when the user's documents change.
 - Langfuse tracing of every request (pipeline steps, prompts, latency, token usage), enabled by setting the Langfuse keys.
 
@@ -96,7 +98,7 @@ flowchart LR
     C -->|new question| RT
 
     subgraph LangGraph
-        RT[retrieve<br/>dense + BM25, RRF top 50] --> RR[rerank<br/>cross-encoder top 5]
+        RT[retrieve<br/>dense + BM25, RRF top 50] --> RR[rerank<br/>cross-encoder top 8]
         RR -->|score ≥ threshold| GEN[generate<br/>with citations]
         RR -->|low score, first try| RW[rewrite query] --> RT
         RR -->|no chunks| NA[no answer]
@@ -131,6 +133,7 @@ Workflows skip retrieval: they read the document's chunks directly by index. Inv
 - **Document title in search text.** Chunks are embedded and reranked with the file name prepended, so a clause like "99.5% availability" still matches a question about "the 2025 agreement". The stored text stays clean.
 - **Self-correcting retrieval.** When the best reranked chunk scores below a threshold, the graph rewrites the query once and searches again before generating.
 - **Prompt context grouped by document.** Retrieved passages are grouped per document under its file name and put back in reading order, so the model does not mix facts between two similar contracts.
+- **Checked citations.** Contracts are full of clause numbers, and with numbered passages the model cited passage 6 for a fact in clause 6.2. Passages are now labelled with letters, and after the answer is written each citation is compared with the passages of the same document: if another one supports the claim clearly better, the citation moves there. This needs no extra LLM call.
 - **Cache invalidation by version.** Cache keys include a per-user version number. Uploading or deleting a document increments it, which makes all old answers unreachable without scanning keys.
 - **Redis fails open.** If Redis is unavailable, cache and rate limiting are skipped and requests still succeed; the readiness probe checks only Postgres and Qdrant.
 - **Safe migrations with replicas.** Alembic runs on startup under a Postgres advisory lock, so two backend replicas starting together do not migrate at the same time.
@@ -195,7 +198,7 @@ To run the whole stack on a local Kubernetes cluster instead, see [docs/deployme
 docker compose exec backend pytest tests/ -v
 ```
 
-35 tests run against a real PostgreSQL database, with Qdrant and the LLM replaced by fakes, so the suite needs no API keys. They cover auth and rate limiting, upload validation, isolation between users, RAG routing and hybrid search, and the retry logic of the invoice extractor. GitHub Actions runs them on every push and pull request, then builds and pushes the Docker images on `main`.
+86 tests run against a real PostgreSQL database, with Qdrant and the LLM replaced by fakes, so the suite needs no API keys. They cover auth and rate limiting, upload validation, isolation between users, RAG routing and hybrid search, citation checks, quota handling, hostile PDFs, and the retry logic of the invoice extractor. GitHub Actions runs them with the frontend lint and build on every push and pull request, then builds and pushes the Docker images on `main`.
 
 ---
 
@@ -235,6 +238,7 @@ What the eval caught:
 
 - **Mixed-up contracts.** Asked about the 2025 notice period, the model answered with the 2026 value, although the right chunk was retrieved. The prompt did not say which file each passage came from, so two near-identical contracts looked the same. Passages are now grouped under their file name.
 - **Clause numbers as citations.** On contracts, the model sometimes cited section numbers like `[7.1]` instead of passage numbers. A prompt rule fixed most cases; one cross-document question still sometimes lists its sources in words instead of `[n]`.
+- **Citations to the wrong passage.** Counting citation markers hid that 7 of 29 cited answers pointed to a passage without the fact. The eval now checks the cited text itself. Applying the citation check to those same answers leaves 1 of 29. With the new prompt, a full run on the smaller fallback model (`gpt-oss-20b`) had 29 of 30 answers fully supported. The main model has only been re-tested on four of the questions that failed, all correct now; the table above is from before the change.
 - **The judge had the same blind spot.** All 4 answers with faithfulness 0 are correct contract answers. The judge received the chunks without file names, so it could not confirm that a clause belongs to "the 2025 agreement". The judge now gets the same document names as the answer model: 15 answers re-judged this way all scored 1.0, and one of the four zeros went from 0 to 1.0. A full re-run with names did not fit in the Groq daily limit, so the table shows the first run.
 
 Answer accuracy is below 1.0 for 7 answers. Six are correct but leave out an extra detail of the reference, such as the 10.1% tax rate next to the tax amount; the seventh adds a difference ($250) that the reference does not state. One cross-document question could not be judged for faithfulness because its prompt exceeds the free-tier request size.
@@ -243,7 +247,7 @@ Limitations of this eval:
 
 - 30 answerable questions over 31 chunks is a small set, so one question moves a score by about 3 points.
 - The title fix was designed after seeing the failing questions and measured on the same questions, so the gain is likely smaller on new data.
-- The reranker lowers Hit@1 on this small corpus. Answers are not affected because the model receives the top 5 chunks and the right one is always among them, but the reranker should be re-evaluated on a larger document set.
+- The reranker lowers Hit@1 on this small corpus. Answers are not affected because the model receives the top 8 chunks and the right one is always among them, but the reranker should be re-evaluated on a larger document set.
 - The sample documents are not included in the repository. To run the eval on your own documents, update `eval/dataset.json` and pass `--docs`.
 
 ```bash
@@ -285,5 +289,6 @@ GROQ_API_KEY=... eval/.venv/Scripts/python eval/run_eval.py --docs samples --lab
 ## Limitations
 
 - Only text-based PDFs are supported; scanned documents are rejected because there is no OCR step.
-- To stay within the Groq free-tier limit of 6,000 tokens per minute, workflows on long documents read a sample of chunks instead of the full text. Typical invoices are short enough to be read in full; summaries and comparisons of longer documents can miss content.
-- CORS is open to all origins; it should be restricted to the frontend domain before a public deployment.
+- To stay within the Groq free-tier limit of 8,000 tokens per minute, workflows on long documents read a sample of chunks instead of the full text. Typical invoices are short enough to be read in full; summaries and comparisons of longer documents can miss content.
+- The citation check compares words and numbers, not meaning, and it never moves a citation to another document.
+- CORS is open to all origins by default; the public demo restricts it to the frontend domain with `CORS_ORIGINS`.

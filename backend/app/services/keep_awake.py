@@ -5,11 +5,21 @@ from datetime import datetime, timezone
 import httpx
 
 from app.core.config import settings
+from app.core.database import AsyncSessionLocal
+from app.services.demo import delete_expired_guests
 
 logger = logging.getLogger(__name__)
 
 PING_INTERVAL_SECONDS = 10 * 60
 PING_TIMEOUT_SECONDS = 30
+
+
+async def _delete_expired_guests() -> None:
+    try:
+        async with AsyncSessionLocal() as db:
+            await delete_expired_guests(db)
+    except Exception:
+        logger.exception("Deleting expired demo guests failed")
 
 
 async def keep_awake(base_url: str) -> None:
@@ -24,7 +34,10 @@ async def keep_awake(base_url: str) -> None:
 
             # Qdrant Cloud suspends unused clusters, so it is reached once a day; more often would also keep
             # Neon running and use up its free compute hours
-            path = "/api/health/live" if last_full_check == now.date() else "/api/health/ready"
+            is_full_check = last_full_check != now.date()
+            if is_full_check:
+                await _delete_expired_guests()
+            path = "/api/health/ready" if is_full_check else "/api/health/live"
             try:
                 response = await client.get(path)
                 response.raise_for_status()

@@ -1,12 +1,15 @@
 import uuid
 from types import SimpleNamespace
 
+import groq
+import httpx
 import pytest
 from langchain_core.messages import AIMessage
 
 from app.api import documents as documents_api
 from app.api import workflows as workflows_api
 from app.core.config import settings
+from app.core.redis_client import redis_client
 
 pytestmark = pytest.mark.asyncio
 
@@ -251,6 +254,81 @@ async def test_gaps_between_sampled_chunks_are_marked():
         SimpleNamespace(payload={"chunk_index": 1, "text": "next"}),
     ]
     assert workflows_api._join_chunks(points) == "start\n\nnext\n\n[...]\n\nend"
+
+
+async def test_overlap_between_neighbouring_chunks_is_not_repeated():
+    overlap = "billed at $125.00 per hour during business hours."
+    points = [
+        SimpleNamespace(payload={"chunk_index": 0, "text": f"1.2 Work is {overlap}"}),
+        SimpleNamespace(payload={"chunk_index": 1, "text": f"{overlap}\n2. Term"}),
+    ]
+    assert workflows_api._join_chunks(points) == f"1.2 Work is {overlap}\n\n2. Term"
+
+
+async def test_upload_with_too_many_pages_is_rejected(client, fake_vector_store, monkeypatch):
+    monkeypatch.setattr(settings, "MAX_DOCUMENT_PAGES", 1)
+    headers = await _auth_headers(client)
+    files = {"file": ("long.pdf", _make_pdf("one", "two"), "application/pdf")}
+    response = await client.post("/api/documents/upload", files=files, headers=headers)
+    assert response.status_code == 422
+    assert "more than 1 pages" in response.json()["detail"]
+
+
+async def test_upload_with_too_much_text_is_rejected(client, fake_vector_store, monkeypatch):
+    monkeypatch.setattr(settings, "MAX_DOCUMENT_CHUNKS", 0)
+    response = await _upload(client, await _auth_headers(client))
+    assert response.status_code == 422
+
+
+async def test_upload_with_a_too_long_name_is_rejected(client, fake_vector_store):
+    response = await _upload(client, await _auth_headers(client), name="x" * 300 + ".pdf")
+    assert response.status_code == 400
+
+
+async def test_failed_upload_removes_the_stored_chunks(client, fake_vector_store, monkeypatch):
+    async def fail_after_storing(collection_name, document_id, **kwargs):
+        fake_vector_store[str(document_id)] = {}
+        raise ConnectionError("lost after the first batch")
+
+    monkeypatch.setattr(documents_api, "upsert_document_chunks", fail_after_storing)
+    headers = await _auth_headers(client)
+    assert (await _upload(client, headers)).status_code == 500
+    assert fake_vector_store == {}
+    assert (await client.get("/api/documents/", headers=headers)).json()["documents"] == []
+
+
+async def test_uploads_are_rate_limited(client, fake_vector_store, monkeypatch):
+    headers = await _auth_headers(client)
+
+    async def over_limit(key, window_seconds):
+        return settings.UPLOAD_RATE_LIMIT_REQUESTS + 1, 30
+
+    monkeypatch.setattr(redis_client, "hit_rate_limit", over_limit)
+    assert (await _upload(client, headers)).status_code == 429
+
+
+async def test_users_cannot_use_each_others_documents_in_ai_endpoints(client, fake_vector_store):
+    doc_id = (await _upload(client, await _auth_headers(client))).json()["id"]
+    other = await _auth_headers(client)
+    own_id = (await _upload(client, other)).json()["id"]
+
+    responses = [
+        await client.post("/api/query/ask", json={"question": "Total?", "document_id": doc_id}, headers=other),
+        await client.post(f"/api/workflows/executive-brief?document_id={doc_id}", headers=other),
+    ]
+    assert [r.status_code for r in responses] == [404, 404]
+    assert own_id != doc_id
+
+
+async def test_extract_invoice_reports_a_used_up_quota(client, fake_vector_store, invoice_chunks, monkeypatch):
+    class NoQuota(FakeLLM):
+        async def ainvoke(self, messages, config=None):
+            request = httpx.Request("POST", "http://groq")
+            raise groq.RateLimitError("limit", response=httpx.Response(429, request=request), body=None)
+
+    response = await _extract(client, fake_vector_store, monkeypatch, NoQuota())
+    assert response.status_code == 429
+    assert "quota" in response.json()["detail"]
 
 
 async def test_extract_invoice_retries_after_invalid_output(client, fake_vector_store, invoice_chunks, monkeypatch):

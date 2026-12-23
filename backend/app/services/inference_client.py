@@ -1,4 +1,5 @@
 import logging
+import time
 
 import httpx
 
@@ -9,11 +10,16 @@ logger = logging.getLogger(__name__)
 # Must not exceed MAX_TEXTS in inference/app.py
 TEXTS_PER_REQUEST = 64
 TIMEOUT_SECONDS = 30
+# After a failure the local models are used for this long, so an outage does not add a timeout to every call
+COOLDOWN_SECONDS = 60
+
+_unavailable_until = 0.0
 
 
 def _request(path: str, result_key: str, texts: list[str], extra: dict) -> list | None:
     """Returns one result per text, or None when the caller has to run the model itself."""
-    if not settings.INFERENCE_URL:
+    global _unavailable_until
+    if not settings.INFERENCE_URL or time.monotonic() < _unavailable_until:
         return None
 
     results = []
@@ -29,6 +35,7 @@ def _request(path: str, result_key: str, texts: list[str], extra: dict) -> list 
                 results.extend(response.json()[result_key])
     except (httpx.HTTPError, ValueError, KeyError) as e:
         logger.warning("Inference service failed, using the local model: %r", e)
+        _unavailable_until = time.monotonic() + COOLDOWN_SECONDS
         return None
 
     if len(results) != len(texts):

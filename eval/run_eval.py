@@ -4,6 +4,8 @@ Uploads the sample documents as a fresh user, asks every golden-set question thr
 /api/query/ask, then scores the answers with deterministic checks and RAGAS metrics.
 A different model family (Qwen) is the judge, so gpt-oss never grades its own answers.
 
+Start the backend with GROQ_ANSWER_FALLBACK=false, so a rate limit cannot mix in answers of the smaller model.
+
     eval/.venv/Scripts/python eval/run_eval.py --docs samples --label hybrid
 """
 import argparse
@@ -35,7 +37,7 @@ JUDGE_ATTEMPTS = 6
 
 def normalize(text: str) -> str:
     # gpt-oss writes non-breaking hyphens and spaces inside IDs and amounts
-    text = re.sub(r"[‐‑‒–]", "-", text)
+    text = re.sub(r"[‐‑‒–]", "-", text).replace("’", "'")
     text = re.sub(r"[  ]", " ", text)
     return re.sub(r"\s+%", "%", text).lower()
 
@@ -139,6 +141,19 @@ async def judge(rows: list[dict], model: str) -> None:
     await asyncio.gather(*(score(r, name) for name in metrics for r in answerable))
 
 
+def has_supported_citations(row: dict) -> bool | None:
+    """Whether every expected fact is stated in one of the cited passages. None when nothing is cited."""
+    cited = {int(n) for n in re.findall(r"\[(\d+)\]", row["answer"])}
+    if not cited:
+        return None
+    passages = [normalize(text) for text in row["contexts"]]
+    for fact in row["facts"]:
+        stated_in = {i for i, text in enumerate(passages, start=1) if normalize(fact) in text}
+        if stated_in and not stated_in & cited:
+            return False
+    return True
+
+
 def summarize(rows: list[dict]) -> dict:
     answerable = [r for r in rows if r["reference"]]
     unanswerable = [r for r in rows if not r["reference"]]
@@ -146,6 +161,7 @@ def summarize(rows: list[dict]) -> dict:
         r["facts_found"] = all(normalize(f) in normalize(r["answer"]) for f in r["facts"])
         r["source_found"] = any(s in r["retrieved_sources"] for s in r["sources"])
         r["cited"] = bool(re.search(r"\[\d+\]", r["answer"]))
+        r["citation_supported"] = has_supported_citations(r)
     for r in unanswerable:
         r["refused"] = is_refusal(r["answer"])
 
@@ -161,6 +177,7 @@ def summarize(rows: list[dict]) -> dict:
         "facts_found": mean("facts_found"),
         "source_found": mean("source_found"),
         "cited": mean("cited"),
+        "citation_supported": mean("citation_supported"),
         "false_refusals": sum(is_refusal(r["answer"]) for r in answerable),
         "correct_refusals": f"{sum(r['refused'] for r in unanswerable)}/{len(unanswerable)}",
         "latency_p50_s": latencies[len(latencies) // 2],
@@ -201,7 +218,7 @@ async def main() -> None:
         print(f"| {key} | {value} |")
     print("\nFailed checks:")
     for r in rows:
-        problems = [k for k in ("facts_found", "source_found") if r.get(k) is False]
+        problems = [k for k in ("facts_found", "source_found", "citation_supported") if r.get(k) is False]
         problems += [k for k in ("faithfulness", "answer_accuracy") if (r.get(k) or 1) < 0.5]
         if r.get("refused") is False:
             problems.append("did not refuse")

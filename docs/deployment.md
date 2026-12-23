@@ -10,19 +10,24 @@ All settings live in [`backend/app/core/config.py`](../backend/app/core/config.p
 | `SECRET_KEY` | – | JWT signing key; the app does not start without it |
 | `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` | empty | Tracing is enabled only when both are set |
 | `CHUNK_SIZE` / `CHUNK_OVERLAP` | 900 / 150 | Chunking, in characters |
-| `TOP_K_RETRIEVAL` / `TOP_K_RERANK` | 50 / 5 | Candidates from hybrid search / passages sent to the LLM |
+| `TOP_K_RETRIEVAL` / `TOP_K_RERANK` | 50 / 8 | Candidates from hybrid search / passages sent to the LLM |
 | `RELEVANCE_THRESHOLD` | -3.0 | Cross-encoder score below which the query is rewritten |
 | `HYBRID_SEARCH` | true | `false` searches dense vectors only |
 | `CHAT_HISTORY_TURNS` | 3 | Turns used to resolve follow-up questions |
-| `RATE_LIMIT_REQUESTS` | 10 | AI requests per user per minute |
+| `RATE_LIMIT_REQUESTS` / `UPLOAD_RATE_LIMIT_REQUESTS` | 10 / 5 | AI requests / uploads per user per minute |
+| `GROQ_ANSWER_FALLBACK` | true | Answer with `GROQ_MODEL` when `GROQ_ANSWER_MODEL` is out of quota or down |
 | `CACHE_TTL_SECONDS` | 3600 | Lifetime of cached answers |
 | `MAX_UPLOAD_SIZE_MB` | 20 | Upload size limit |
+| `MAX_DOCUMENT_PAGES` / `MAX_DOCUMENT_CHUNKS` | 100 / 500 | Longest PDF that is accepted |
 | `QDRANT_URL` / `QDRANT_API_KEY` | empty | Hosted Qdrant; when empty, `QDRANT_HOST` / `QDRANT_PORT` are used |
 | `CORS_ORIGINS` | `["*"]` | Allowed frontend origins, as a JSON list |
 | `REGISTRATION_ENABLED` | true | `false` leaves the demo as the only way in |
 | `DAILY_AI_REQUEST_LIMIT` | none | AI requests per day across all users |
 | `DEMO_TEMPLATE_EMAIL` | none | Account whose documents every demo guest gets; enables `POST /api/auth/demo` |
 | `DEMO_GUEST_TTL_HOURS` / `DEMO_GUESTS_PER_DAY` | 24 / 100 | Guest lifetime and daily guest limit |
+| `DEMO_GUESTS_PER_IP_PER_DAY` | 20 | New guests from one IP address |
+| `DEMO_GUEST_AI_REQUESTS_PER_DAY` / `DEMO_GUEST_UPLOADS_PER_DAY` | 30 / 20 | Daily share of one guest |
+| `INFERENCE_URL` / `INFERENCE_TOKEN` | empty | Service that runs the embedding and reranker models (`inference/`); without it they run in the API |
 
 ## Public demo
 
@@ -30,21 +35,33 @@ The hosted demo runs on free tiers:
 
 | Part | Service | Free tier notes |
 |---|---|---|
-| API | Modal, 1 CPU / 2 GiB, at most one container | Monthly free credits, no card; stops 2 minutes after the last request, so the first request after idle waits for a cold start |
+| API | Render, 0.1 CPU / 512 MB | 750 hours a month per workspace; stops after 15 idle minutes, so the API pings itself from 07:00 to 23:00 UTC |
+| Models | Vercel Hobby (`inference/`) | 4 CPU hours a month; when it fails, the API runs the models itself |
 | Frontend | GitHub Pages | Static Vite build with `VITE_DEMO_MODE=true`, served from `/DocuBrain/` |
 | PostgreSQL | Neon | Suspends after 5 minutes idle and resumes in about a second |
 | Redis | Upstash | Cache and rate limits |
 | Qdrant | Qdrant Cloud, 1 GB | Suspended after a week without requests |
-| LLM | Groq free plan | No card on file, so usage cannot be billed |
+| LLM | Groq free plan | 100 requests a day and 8,000 tokens a minute per model; no card on file, so usage cannot be billed |
 
-"Try the demo" creates a guest account with a copy of the template account's documents and vectors, so nothing is embedded again. Guests are deleted after `DEMO_GUEST_TTL_HOURS`. Registration is off, and `DAILY_AI_REQUEST_LIMIT` keeps all visitors together under the Groq daily quota.
+"Try the demo" creates a guest account with a copy of the template account's documents and vectors, so nothing is embedded again. Guests expire after `DEMO_GUEST_TTL_HOURS` and are deleted once a day or when the next guest starts. Registration is off, and `DAILY_AI_REQUEST_LIMIT` keeps all visitors together under the Groq daily quota.
 
 ```powershell
 Copy-Item deploy\backend.env.example deploy\backend.env   # then fill it in
-.\deploy\deploy.ps1                                         # Modal API, sample documents, GitHub Pages
+.\deploy\deploy.ps1 -ApiUrl https://<service>.onrender.com   # sample documents, GitHub Pages
 ```
 
-Seeding skips files the template already has, so the script can be run again. A scheduled Modal function calls the health checks every three days, so the free Qdrant cluster is never idle long enough to be suspended.
+Render deploys the API itself when `deploy-render` is pushed. The model service is deployed with the Vercel CLI from `inference/`.
+
+Seeding skips files the template already has, so the script can be run again; `-RefreshAnswers` prepares the sample answers again. A scheduled GitHub Actions workflow (`keep-demo-awake.yml`) wakes the API every morning and reaches Qdrant, so the free cluster is never idle long enough to be suspended.
+
+### When the demo fails
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| "The free AI quota is used up" | Both Groq models are out of quota | Wait; one request returns every 14 minutes |
+| "The demo server is currently unavailable" | `/api/health/ready` shows which of Postgres and Qdrant is down | Resume the Qdrant cluster or check Neon in their consoles |
+| Correct but slow answers | The model service is down; the log says "using the local model" | Check the Vercel usage page |
+| "The demo documents have not been loaded yet" | The template account is missing | `deploy.ps1 -Only seed` |
 
 ## Kubernetes
 
@@ -75,7 +92,7 @@ The `k8s/` manifests run the full stack on a local [k3d](https://k3d.io) cluster
 
 GitHub Actions ([`.github/workflows/main.yml`](../.github/workflows/main.yml)):
 
-1. **Test** on every push and pull request to `main`, with a PostgreSQL service container.
+1. **Test** on every push to `main` and `deploy-render` and on pull requests to `main`: backend tests with a PostgreSQL service container, frontend lint and build.
 2. **Build and push** on `main` only: backend and frontend images go to Docker Hub tagged with `latest` and the commit SHA, using the GitHub Actions build cache.
 
-Required repository secrets: `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, `GROQ_API_KEY`.
+Required repository secrets: `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`.

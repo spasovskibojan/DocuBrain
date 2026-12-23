@@ -1,36 +1,19 @@
-import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { FileText, Plus, Trash2 } from 'lucide-react';
+import useDocuments from '../hooks/useDocuments';
 import api from '../services/api';
+import { errorMessage } from '../services/errors';
 
 export default function Dashboard() {
-  const [documents, setDocuments] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    fetchDocuments();
-  }, []);
-
-  const fetchDocuments = async () => {
-    try {
-      const response = await api.get('/documents/');
-      // FastAPI returns { documents: [...], total: n }
-      setDocuments(response.data.documents || []);
-    } catch (err) {
-      console.error('Error fetching documents', err);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const { documents, setDocuments, loading, error, reload } = useDocuments();
 
   const handleDelete = async (docId) => {
-    if (!window.confirm("Are you sure you want to delete this document and its AI vectors?")) return;
+    if (!window.confirm("Are you sure you want to delete this document?")) return;
     try {
       await api.delete(`/documents/${docId}`);
       setDocuments(prev => prev.filter(doc => doc.id !== docId));
     } catch (err) {
-      console.error('Failed to delete document', err);
-      alert('Failed to delete document');
+      alert(errorMessage(err, 'Failed to delete document'));
     }
   };
 
@@ -41,12 +24,12 @@ export default function Dashboard() {
   };
 
   if (loading) {
-    return <div className="text-center mt-5"><div className="spinner-border text-primary" role="status"></div></div>;
+    return <div className="text-center mt-5"><div className="spinner-border text-primary" role="status" aria-label="Loading"></div></div>;
   }
 
   return (
     <div className="container py-4">
-      <div className="d-flex justify-content-between align-items-center mb-5">
+      <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-5">
         <div>
           <h2 className="fw-bold mb-1">Document Library</h2>
           <p className="text-secondary mb-0">Manage and chat with your files</p>
@@ -56,7 +39,12 @@ export default function Dashboard() {
         </Link>
       </div>
 
-      {documents.length === 0 ? (
+      {error ? (
+        <div className="alert alert-danger d-flex justify-content-between align-items-center">
+          {error}
+          <button type="button" className="btn btn-sm btn-outline-danger" onClick={reload}>Retry</button>
+        </div>
+      ) : documents.length === 0 ? (
         <div className="glass-card text-center py-5">
           <FileText size={48} className="text-secondary mb-3 opacity-50" />
           <h5>No documents yet</h5>
@@ -76,13 +64,14 @@ export default function Dashboard() {
                     onClick={() => handleDelete(doc.id)} 
                     className="btn btn-sm btn-link text-danger p-0"
                     title="Delete document"
+                    aria-label={`Delete ${doc.filename}`}
                   >
                     <Trash2 size={18} />
                   </button>
                 </div>
                 <h6 className="fw-bold text-truncate mb-1" title={doc.filename}>{doc.filename}</h6>
                 <div className="d-flex justify-content-between text-secondary small mt-3">
-                  <span>{(doc.file_size_bytes / 1024 / 1024).toFixed(2)} MB</span>
+                  <span>{Math.max(1, Math.round(doc.file_size_bytes / 1024))} KB</span>
                   <span>{formatDate(doc.uploaded_at)}</span>
                 </div>
               </div>

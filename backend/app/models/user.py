@@ -7,6 +7,8 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 
+GUEST_EMAIL_DOMAIN = "guest.docubrain.app"
+
 
 class User(Base):
     __tablename__ = "users"
@@ -33,3 +35,8 @@ class User(Base):
     query_histories: Mapped[list["QueryHistory"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
+
+    @property
+    def is_guest(self) -> bool:
+        """Temporary account of a demo visitor."""
+        return self.email.endswith(f"@{GUEST_EMAIL_DOMAIN}")

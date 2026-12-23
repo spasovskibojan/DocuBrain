@@ -1,9 +1,10 @@
 import { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Upload as UploadIcon, FileText, CheckCircle } from 'lucide-react';
-import api from '../services/api';
+import { errorMessage } from '../services/errors';
+import { MAX_FILE_SIZE_MB, pdfProblem, uploadPdf } from '../services/upload';
 
-const MAX_FILE_SIZE_MB = import.meta.env.VITE_DEMO_MODE === 'true' ? 2 : 20;
+const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
 
 export default function Upload() {
   const [file, setFile] = useState(null);
@@ -15,13 +16,10 @@ export default function Upload() {
 
   const handleFileSelect = (e) => {
     const selectedFile = e.target.files[0];
-    if (selectedFile && selectedFile.type === 'application/pdf') {
-      setFile(selectedFile);
-      setError('');
-    } else {
-      setError('Please select a valid PDF file.');
-      setFile(null);
-    }
+    if (!selectedFile) return;
+    const problem = pdfProblem(selectedFile);
+    setError(problem);
+    setFile(problem ? null : selectedFile);
   };
 
   const handleUpload = async () => {
@@ -29,17 +27,12 @@ export default function Upload() {
     setLoading(true);
     setError('');
     
-    const formData = new FormData();
-    formData.append('file', file);
-
     try {
-      await api.post('/documents/upload', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' }
-      });
+      await uploadPdf(file);
       setSuccess(true);
       setTimeout(() => navigate('/dashboard'), 2000);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to upload document');
+      setError(errorMessage(err, 'Failed to upload document'));
     } finally {
       setLoading(false);
     }
@@ -47,15 +40,15 @@ export default function Upload() {
 
   return (
     <div className="container py-4 d-flex justify-content-center">
-      <div className="glass-card p-5 text-center" style={{width: '100%', maxWidth: '600px', marginTop: '5vh'}}>
+      <div className="glass-card p-4 p-md-5 text-center" style={{width: '100%', maxWidth: '600px', marginTop: '5vh'}}>
         <h2 className="fw-bold mb-1">Upload Document</h2>
-        <p className="text-secondary mb-5">Process a new PDF for the AI to read</p>
+        <p className="text-secondary mb-5">Add a PDF to ask questions about. Scanned pages are not supported.</p>
 
         {success ? (
           <div className="py-5">
             <CheckCircle size={64} className="text-success mb-3" />
             <h4 className="text-success">Upload Complete!</h4>
-            <p className="text-secondary">Vectors generated and saved. Redirecting...</p>
+            <p className="text-secondary">The document is ready for questions. Redirecting...</p>
           </div>
         ) : (
           <>
@@ -67,9 +60,9 @@ export default function Upload() {
               className="d-none" 
             />
             
-            <div 
-              className="border border-2 border-dashed rounded-4 p-5 mb-4"
-              style={{borderColor: 'var(--border-color)', cursor: 'pointer', backgroundColor: '#f1f5f9'}}
+            <button
+              type="button"
+              className="upload-area border border-2 border-dashed rounded-4 p-5 mb-4"
               onClick={() => fileInputRef.current.click()}
             >
               {file ? (
@@ -85,8 +78,13 @@ export default function Upload() {
                   <p className="text-secondary small mb-0">Max file size {MAX_FILE_SIZE_MB}MB</p>
                 </>
               )}
-            </div>
+            </button>
 
+            {DEMO_MODE && (
+              <p className="text-secondary small">
+                This is a public demo that uses external AI services. Please do not upload confidential files.
+              </p>
+            )}
             {error && <div className="alert alert-danger py-2">{error}</div>}
 
             <button 
@@ -95,7 +93,7 @@ export default function Upload() {
               onClick={handleUpload}
             >
               {loading ? (
-                <><div className="spinner-border spinner-border-sm"></div> Processing Vectors...</>
+                <><div className="spinner-border spinner-border-sm"></div> Reading the document...</>
               ) : (
                 <><UploadIcon size={20} /> Process Document</>
               )}

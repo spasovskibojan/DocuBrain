@@ -2,11 +2,13 @@
 Loads the sample PDFs into the demo template account that every demo guest copies, and runs the sample questions
 through the real pipeline so guests get those answers instantly.
 
-    python -m scripts.seed_demo /path/to/samples
+    python -m scripts.seed_demo /path/to/samples [--refresh-answers]
 
-Files and questions the template already has are skipped. Loading a new file drops the prepared answers, because
+Files and questions the template already has are skipped; --refresh-answers asks the sample questions again.
+Files whose vectors were lost with the Qdrant cluster are loaded again. Loading a new file drops the prepared answers, because
 they no longer match the library, and prepares them again.
 """
+import argparse
 import asyncio
 import io
 import secrets
@@ -27,7 +29,7 @@ from app.models.query_history import QueryHistory
 from app.models.user import User
 from app.schemas.query import QueryRequest
 from app.services.demo import collection_for, create_guest
-from app.services.qdrant_service import delete_collection
+from app.services.qdrant_service import delete_collection, qdrant_client
 from main import run_migrations
 
 
@@ -58,9 +60,9 @@ async def get_or_create_template(db) -> User:
     return template
 
 
-async def prepare_answers(db, template: User) -> None:
+async def prepare_answers(db, template: User, refresh: bool) -> None:
     answered = set(await db.scalars(select(QueryHistory.question).where(QueryHistory.user_id == template.id)))
-    missing = [question for question in SAMPLE_QUESTIONS if question not in answered]
+    missing = [question for question in SAMPLE_QUESTIONS if refresh or question not in answered]
     if not missing:
         return
 
@@ -68,6 +70,11 @@ async def prepare_answers(db, template: User) -> None:
     try:
         for question in missing:
             response = await ask_question(request=QueryRequest(question=question), current_user=guest, db=db)
+            await db.execute(
+                delete(QueryHistory)
+                .where(QueryHistory.user_id == template.id)
+                .where(QueryHistory.question == question)
+            )
             # Moving the row also leaves the guest without history, so the next question is not read as a follow-up
             row = await db.get(QueryHistory, response.query_id)
             row.user_id = template.id
@@ -79,12 +86,14 @@ async def prepare_answers(db, template: User) -> None:
         await db.commit()
 
 
-async def seed(samples_dir: Path) -> None:
+async def seed(samples_dir: Path, refresh_answers: bool) -> None:
     await run_migrations()
     await redis_client.connect()
     try:
         async with AsyncSessionLocal() as db:
             template = await get_or_create_template(db)
+            if not await qdrant_client.collection_exists(collection_for(template.id)):
+                await db.execute(delete(Document).where(Document.user_id == template.id))
             existing = await db.execute(select(Document.filename).where(Document.user_id == template.id))
             loaded = set(existing.scalars().all())
 
@@ -98,7 +107,7 @@ async def seed(samples_dir: Path) -> None:
                 document = await upload_document(current_user=template, db=db, file=upload)
                 print(f"loaded {pdf.name}: {document.chunk_count} chunks")
 
-            await prepare_answers(db, template)
+            await prepare_answers(db, template, refresh_answers)
     finally:
         await redis_client.disconnect()
         await engine.dispose()
@@ -107,9 +116,13 @@ async def seed(samples_dir: Path) -> None:
 def main() -> None:
     if not settings.DEMO_TEMPLATE_EMAIL:
         sys.exit("Set DEMO_TEMPLATE_EMAIL first.")
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
-    asyncio.run(seed(Path(sys.argv[1])))
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("samples_dir", type=Path)
+    parser.add_argument("--refresh-answers", action="store_true")
+    args = parser.parse_args()
+    # Every visitor sees these answers, so they come only from the main model
+    settings.GROQ_ANSWER_FALLBACK = False
+    asyncio.run(seed(args.samples_dir, args.refresh_answers))
 
 
 if __name__ == "__main__":

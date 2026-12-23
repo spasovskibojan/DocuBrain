@@ -1,31 +1,33 @@
-import { useState, useEffect, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { useState, useRef } from 'react';
 import { FileSpreadsheet, Download, Upload as UploadIcon, Loader2 } from 'lucide-react';
+import DocumentSelect from '../components/DocumentSelect';
+import useDocuments from '../hooks/useDocuments';
 import api from '../services/api';
+import { errorMessage } from '../services/errors';
+import { pdfProblem, uploadPdf } from '../services/upload';
+
+// Spreadsheet programs run cells that start with these characters as formulas
+const FORMULA_START = /^[=+\-@]/;
+
+function csvCell(value) {
+  const text = String(value || 'N/A');
+  const safe = FORMULA_START.test(text) ? `'${text}` : text;
+  return `"${safe.replaceAll('"', '""')}"`;
+}
 
 export default function Extractor() {
-  const [documents, setDocuments] = useState([]);
+  const { documents, loading, error: documentsError, reload } = useDocuments();
   const [selectedDocId, setSelectedDocId] = useState('');
-  const [loadingDocs, setLoadingDocs] = useState(true);
   const [extracting, setExtracting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [results, setResults] = useState(null);
   const [error, setError] = useState('');
   const fileInputRef = useRef(null);
 
-  useEffect(() => {
-    fetchDocuments();
-  }, []);
-
-  const fetchDocuments = async () => {
-    try {
-      const response = await api.get('/documents/');
-      setDocuments(response.data.documents || []);
-    } catch (err) {
-      console.error('Error fetching documents', err);
-    } finally {
-      setLoadingDocs(false);
-    }
+  const selectDocument = (id) => {
+    setSelectedDocId(id);
+    setResults(null);
+    setError('');
   };
 
   const handleExtract = async (e) => {
@@ -38,14 +40,14 @@ export default function Extractor() {
 
     try {
       const response = await api.post(`/workflows/extract-invoice?document_id=${selectedDocId}`);
-      const hasInvoiceData = Object.values(response.data).some(Boolean);
-      if (hasInvoiceData) {
+      const isInvoice = response.data.total_amount || response.data.invoice_date;
+      if (isInvoice) {
         setResults(response.data);
       } else {
         setError('No invoice data found. This document does not look like an invoice, so please select another one.');
       }
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to extract data. Ensure the document is an invoice.');
+      setError(errorMessage(err, 'Failed to extract data.'));
     } finally {
       setExtracting(false);
     }
@@ -53,25 +55,21 @@ export default function Extractor() {
 
   const handleQuickUpload = async (e) => {
     const file = e.target.files[0];
-    if (!file || file.type !== 'application/pdf') {
-      setError('Please select a valid PDF file.');
+    const problem = pdfProblem(file);
+    if (problem) {
+      setError(problem);
       return;
     }
 
     setUploading(true);
     setError('');
     
-    const formData = new FormData();
-    formData.append('file', file);
-
     try {
-      const response = await api.post('/documents/upload', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' }
-      });
-      await fetchDocuments();
-      setSelectedDocId(response.data.id);
+      const uploaded = await uploadPdf(file);
+      await reload();
+      selectDocument(uploaded.id);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to upload document');
+      setError(errorMessage(err, 'Failed to upload document'));
     } finally {
       setUploading(false);
       // Reset input so they can upload the same file again if needed
@@ -82,23 +80,15 @@ export default function Extractor() {
   const downloadCSV = () => {
     if (!results) return;
     const headers = ['Vendor Name', 'Invoice Date', 'Total Amount', 'Tax Amount'];
-    const row = [
-      results.vendor_name || 'N/A',
-      results.invoice_date || 'N/A',
-      results.total_amount || 'N/A',
-      results.tax_amount || 'N/A'
-    ];
-    
-    const csvContent = "data:text/csv;charset=utf-8," 
-      + headers.join(",") + "\n"
-      + row.map(v => `"${v}"`).join(",");
-      
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", "extracted_invoice_data.csv");
-    document.body.appendChild(link);
+    const row = [results.vendor_name, results.invoice_date, results.total_amount, results.tax_amount];
+    const csv = [headers, row].map(cells => cells.map(csvCell).join(',')).join('\n');
+
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'extracted_invoice_data.csv';
     link.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -117,25 +107,19 @@ export default function Extractor() {
             
             <form onSubmit={handleExtract}>
               <div className="mb-4">
-                <label className="form-label text-secondary small">Document from Library</label>
-                {loadingDocs ? (
-                  <div className="text-secondary small">Loading library...</div>
-                ) : documents.length === 0 ? (
+                {!loading && !documentsError && documents.length === 0 ? (
                   <div className="alert alert-warning py-2 small mb-2">
                     Your library is empty. Please upload an invoice to extract data.
                   </div>
                 ) : (
-                  <select 
-                    className="form-select bg-white mb-2" 
+                  <DocumentSelect
+                    label="Document from Library"
+                    documents={documents}
+                    loading={loading}
+                    error={documentsError}
                     value={selectedDocId}
-                    onChange={(e) => setSelectedDocId(e.target.value)}
-                    required
-                  >
-                    <option value="" disabled>Select a document...</option>
-                    {documents.map(doc => (
-                      <option key={doc.id} value={doc.id}>{doc.filename}</option>
-                    ))}
-                  </select>
+                    onChange={selectDocument}
+                  />
                 )}
                 
                 <input 
@@ -156,7 +140,7 @@ export default function Extractor() {
                     {uploading ? (
                       <><Loader2 size={14} className="spin" /> Uploading & Processing...</>
                     ) : (
-                      <><UploadIcon size={14} /> Upload new document inline</>
+                      <><UploadIcon size={14} /> Upload a new document</>
                     )}
                   </button>
                 </div>
@@ -175,7 +159,7 @@ export default function Extractor() {
               </button>
             </form>
             
-            {error && <div className="alert alert-danger mt-3 py-2 small">{error}</div>}
+            {(error || documentsError) && <div className="alert alert-danger mt-3 py-2 small">{error || documentsError}</div>}
           </div>
         </div>
 
@@ -208,7 +192,7 @@ export default function Extractor() {
                     </tr>
                     <tr>
                       <td className="text-secondary pb-0">Tax / VAT:</td>
-                      <td className="fw-bold text-danger pb-0">{results.tax_amount || <span className="text-muted fst-italic">Not found</span>}</td>
+                      <td className="fw-bold pb-0">{results.tax_amount || <span className="text-muted fst-italic">Not found</span>}</td>
                     </tr>
                   </tbody>
                 </table>

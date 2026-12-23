@@ -7,11 +7,13 @@ from qdrant_client.http import models
 from app.core.config import settings
 from app.services.pdf_parser import with_document_title
 
+REQUEST_TIMEOUT_SECONDS = 20
+
 # cloud_inference lets the Qdrant server compute the BM25 vectors from text
 if settings.QDRANT_URL:
-    qdrant_client = AsyncQdrantClient(url=settings.QDRANT_URL, api_key=settings.QDRANT_API_KEY, cloud_inference=True)
+    qdrant_client = AsyncQdrantClient(url=settings.QDRANT_URL, api_key=settings.QDRANT_API_KEY, cloud_inference=True, timeout=REQUEST_TIMEOUT_SECONDS)
 else:
-    qdrant_client = AsyncQdrantClient(host=settings.QDRANT_HOST, port=settings.QDRANT_PORT, cloud_inference=True)
+    qdrant_client = AsyncQdrantClient(host=settings.QDRANT_HOST, port=settings.QDRANT_PORT, cloud_inference=True, timeout=REQUEST_TIMEOUT_SECONDS)
 
 # Output size of all-MiniLM-L6-v2
 VECTOR_SIZE = 384
@@ -54,6 +56,9 @@ async def ensure_payload_indexes(collection_name: str) -> None:
             collection_name=collection_name, field_name=field_name, field_schema=field_schema, wait=True
         )
 
+UPSERT_BATCH_SIZE = 64
+
+
 async def upsert_document_chunks(
     collection_name: str, 
     document_id: uuid.UUID, 
@@ -81,10 +86,11 @@ async def upsert_document_chunks(
         )
         points.append(point)
         
-    await qdrant_client.upsert(
-        collection_name=collection_name,
-        points=points
-    )
+    for start in range(0, len(points), UPSERT_BATCH_SIZE):
+        await qdrant_client.upsert(
+            collection_name=collection_name,
+            points=points[start:start + UPSERT_BATCH_SIZE]
+        )
 
 async def delete_document_chunks(collection_name: str, document_id: uuid.UUID) -> None:
     """Deletes all chunks associated with a specific document from Qdrant."""

@@ -31,13 +31,15 @@ services:
       - key: REGISTRATION_ENABLED
         value: "false"
       - key: DEMO_TEMPLATE_EMAIL
-        value: demo-template@docubrain.internal
+        value: demo-template@docubrain.app
       - key: DEMO_GUEST_TTL_HOURS
         value: "24"
       - key: DEMO_GUESTS_PER_DAY
         value: "100"
       - key: DAILY_AI_REQUEST_LIMIT
-        value: "500"
+        value: "100"
+      - key: MAX_UPLOAD_SIZE_MB
+        value: "2"
       - key: HYBRID_SEARCH
         value: "true"
       - key: LANGFUSE_PUBLIC_KEY

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import api from '../services/api';
+import { errorMessage } from '../services/errors';
 
 export default function Register() {
   const [email, setEmail] = useState('');
@@ -22,24 +23,15 @@ export default function Register() {
         company_name: companyName
       });
       
-      const formData = new URLSearchParams();
-      formData.append('username', email);
-      formData.append('password', password);
-
       const loginResponse = await api.post('/auth/login', {
         email: email,
         password: password
       });
       
       localStorage.setItem('token', loginResponse.data.access_token);
-      navigate('/dashboard');
+      navigate('/dashboard', { replace: true });
     } catch (err) {
-      const detail = err.response?.data?.detail;
-      if (Array.isArray(detail)) {
-        setError(detail.map(e => e.msg).join(', '));
-      } else {
-        setError(detail || 'Failed to register account');
-      }
+      setError(errorMessage(err, 'Failed to register account'));
     } finally {
       setLoading(false);
     }
@@ -57,8 +49,9 @@ export default function Register() {
         
         <form onSubmit={handleRegister}>
           <div className="mb-3">
-            <label className="form-label text-secondary small">Company Name (Optional)</label>
+            <label className="form-label text-secondary small" htmlFor="companyName">Company Name (Optional)</label>
             <input 
+              id="companyName"
               type="text" 
               className="form-control" 
               value={companyName}
@@ -66,8 +59,9 @@ export default function Register() {
             />
           </div>
           <div className="mb-3">
-            <label className="form-label text-secondary small">Email address</label>
+            <label className="form-label text-secondary small" htmlFor="email">Email address</label>
             <input 
+              id="email"
               type="email" 
               className="form-control" 
               value={email}
@@ -76,8 +70,9 @@ export default function Register() {
             />
           </div>
           <div className="mb-4">
-            <label className="form-label text-secondary small">Password</label>
+            <label className="form-label text-secondary small" htmlFor="password">Password</label>
             <input 
+              id="password"
               type="password" 
               className="form-control" 
               value={password}

@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.dependencies import get_current_user, rate_limit
+from app.core.dependencies import enforce_ai_quota, get_current_user, rate_limit
 from app.core.redis_client import redis_client
 from app.core.tracing import trace_request
 from app.models.document import Document
@@ -15,6 +15,7 @@ from app.models.query_history import QueryHistory
 from app.models.user import User
 from app.schemas.query import QueryHistoryResponse, QueryRequest, QueryResponse
 from app.services.demo import get_sample_answers
+from app.services.llm import llm_http_error
 from app.services.rag_pipeline import condense_question, rag_app, reformat_answer
 
 logger = logging.getLogger(__name__)
@@ -59,6 +60,8 @@ async def ask_question(
             query_id=db_query.id
         )
 
+    await enforce_ai_quota(current_user)
+
     recent = await db.execute(
         select(QueryHistory)
         .where(QueryHistory.user_id == current_user.id)
@@ -77,9 +80,9 @@ async def ask_question(
         if is_reformat:
             try:
                 answer = await reformat_answer(history[-1]["answer"], request.question, trace.config)
-            except Exception:
+            except Exception as e:
                 logger.exception("Reformatting the previous answer failed")
-                raise HTTPException(status_code=500, detail="AI pipeline failed.")
+                raise llm_http_error(e, "AI pipeline failed.")
             trace.set_output(answer)
             sources_data = history_rows[-1].source_chunks or []
             db_query = QueryHistory(
@@ -99,7 +102,8 @@ async def ask_question(
                 query_id=db_query.id
             )
 
-        cached = await redis_client.get_cached_query(question, user_key, document_scope)
+        cache_key = await redis_client.query_key(question, user_key, document_scope)
+        cached = await redis_client.get_cached_query(cache_key)
         if cached:
             trace.set_output(cached["answer"])
             db_query = QueryHistory(
@@ -128,9 +132,9 @@ async def ask_question(
     
         try:
             final_state = await rag_app.ainvoke(initial_state, config=trace.config)
-        except Exception:
+        except Exception as e:
             logger.exception("RAG pipeline failed")
-            raise HTTPException(status_code=500, detail="AI pipeline failed.")
+            raise llm_http_error(e, "AI pipeline failed.")
         trace.set_output(final_state["answer"])
 
     answer = final_state["answer"]
@@ -168,9 +172,7 @@ async def ask_question(
     await db.commit()
     await db.refresh(db_query)
 
-    await redis_client.set_cached_query(
-        question, user_key, {"answer": answer, "sources": sources_data}, document_scope
-    )
+    await redis_client.set_cached_query(cache_key, {"answer": answer, "sources": sources_data})
     
     return QueryResponse(
         answer=answer,

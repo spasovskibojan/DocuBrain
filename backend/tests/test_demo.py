@@ -137,6 +137,43 @@ async def test_expired_guests_are_deleted_with_their_vectors(client, template, f
         assert await db.scalar(select(User).where(User.id == first_guest_id)) is None
 
 
+async def test_failed_cleanup_does_not_block_a_new_guest(client, template, fake_qdrant, monkeypatch):
+    async def cleanup_fails(db):
+        raise ConnectionError("qdrant timeout")
+
+    monkeypatch.setattr(demo_service, "delete_expired_guests", cleanup_fails)
+    assert (await _start_demo(client)).status_code == 200
+
+
+async def test_prepared_answers_do_not_use_the_ai_quota(client, template, fake_qdrant, monkeypatch):
+    await _add_sample_answer(template)
+    token = (await _start_demo(client)).json()["access_token"]
+    monkeypatch.setattr(settings, "DAILY_AI_REQUEST_LIMIT", 100)
+
+    async def daily_caps_reached(key, window_seconds):
+        return (101, 3600) if "ai" in key else (1, window_seconds)
+
+    monkeypatch.setattr(redis_client, "hit_rate_limit", daily_caps_reached)
+    response = await client.post(
+        "/api/query/ask", json={"question": SAMPLE_QUESTION}, headers={"Authorization": f"Bearer {token}"}
+    )
+    assert response.status_code == 200
+
+
+async def test_one_guest_cannot_use_the_whole_quota(client, template, fake_qdrant, monkeypatch):
+    token = (await _start_demo(client)).json()["access_token"]
+
+    async def guest_cap_reached(key, window_seconds):
+        return (31, 3600) if key.startswith("ai-day:") else (1, window_seconds)
+
+    monkeypatch.setattr(redis_client, "hit_rate_limit", guest_cap_reached)
+    response = await client.post(
+        "/api/query/ask", json={"question": "Other?"}, headers={"Authorization": f"Bearer {token}"}
+    )
+    assert response.status_code == 429
+    assert "workspace" in response.json()["detail"]
+
+
 async def test_registration_can_be_disabled(client, monkeypatch):
     monkeypatch.setattr(settings, "REGISTRATION_ENABLED", False)
 

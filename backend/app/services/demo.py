@@ -10,12 +10,10 @@ from app.core.config import settings
 from app.core.security import hash_password
 from app.models.document import Document
 from app.models.query_history import QueryHistory
-from app.models.user import User
+from app.models.user import GUEST_EMAIL_DOMAIN, User
 from app.services.qdrant_service import copy_collection_points, delete_collection
 
 logger = logging.getLogger(__name__)
-
-GUEST_EMAIL_DOMAIN = "guest.docubrain.app"
 
 
 class DemoUnavailableError(Exception):
@@ -42,7 +40,7 @@ async def get_sample_answers(db: AsyncSession, user: User) -> dict[str, dict]:
     Answers the pipeline already gave to the template user, keyed by question. They hold only while the guest has
     exactly the template's documents, so a guest who uploads or deletes one gets none.
     """
-    if not settings.DEMO_TEMPLATE_EMAIL or not user.email.endswith(f"@{GUEST_EMAIL_DOMAIN}"):
+    if not settings.DEMO_TEMPLATE_EMAIL or not user.is_guest:
         return {}
 
     template_id = await db.scalar(select(User.id).where(User.email == settings.DEMO_TEMPLATE_EMAIL))
@@ -81,7 +79,8 @@ async def delete_expired_guests(db: AsyncSession) -> None:
 
 async def create_guest(db: AsyncSession) -> User:
     """Creates a temporary user that owns a copy of the template user's documents and vectors."""
-    template = await get_template_user(db)
+    # Read before the cleanup, because a rollback there unloads the template object
+    template_id = (await get_template_user(db)).id
     try:
         await delete_expired_guests(db)
     except Exception:
@@ -97,7 +96,7 @@ async def create_guest(db: AsyncSession) -> User:
     db.add(guest)
     await db.flush()
 
-    template_documents = await db.execute(select(Document).where(Document.user_id == template.id))
+    template_documents = await db.execute(select(Document).where(Document.user_id == template_id))
     guest_collection = collection_for(guest.id)
     document_id_map = {}
     for source in template_documents.scalars().all():
@@ -115,7 +114,7 @@ async def create_guest(db: AsyncSession) -> User:
         document_id_map[str(source.id)] = str(copy.id)
 
     try:
-        await copy_collection_points(collection_for(template.id), guest_collection, document_id_map)
+        await copy_collection_points(collection_for(template_id), guest_collection, document_id_map)
     except Exception:
         await db.rollback()
         await delete_collection(guest_collection)

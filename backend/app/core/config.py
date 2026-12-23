@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     DAILY_AI_REQUEST_LIMIT: int | None = None
 
     MAX_UPLOAD_SIZE_MB: int = 20
+    MAX_DOCUMENT_PAGES: int = 100
+    MAX_DOCUMENT_CHUNKS: int = 500
+    UPLOAD_RATE_LIMIT_REQUESTS: int = 5
 
     CORS_ORIGINS: list[str] = ["*"]
     REGISTRATION_ENABLED: bool = True
@@ -32,6 +35,10 @@ class Settings(BaseSettings):
     DEMO_TEMPLATE_EMAIL: str | None = None
     DEMO_GUEST_TTL_HOURS: int = 24
     DEMO_GUESTS_PER_DAY: int = 100
+    # Shares of the free quotas one visitor can use. Offices and universities share an IP, so that one is higher.
+    DEMO_GUESTS_PER_IP_PER_DAY: int = 20
+    DEMO_GUEST_AI_REQUESTS_PER_DAY: int = 30
+    DEMO_GUEST_UPLOADS_PER_DAY: int = 20
 
     # Set by Render. Its free plan stops a service after 15 idle minutes, and all free services of a workspace
     # share 750 hours a month, so the demo stays awake only between these hours (UTC)
@@ -48,6 +55,8 @@ class Settings(BaseSettings):
     GROQ_API_KEY: str = ""
     GROQ_MODEL: str = "openai/gpt-oss-20b"
     GROQ_ANSWER_MODEL: str = "openai/gpt-oss-120b"
+    # Answers with GROQ_MODEL when the answer model is out of quota or down; the eval turns it off
+    GROQ_ANSWER_FALLBACK: bool = True
     EMBEDDING_MODEL: str = "all-MiniLM-L6-v2"
     RERANKER_MODEL: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 
@@ -61,7 +70,8 @@ class Settings(BaseSettings):
     # False searches only dense vectors; used by the eval to measure what BM25 adds
     HYBRID_SEARCH: bool = True
     TOP_K_RETRIEVAL: int = 50
-    TOP_K_RERANK: int = 5
+    # Comparing two contracts needs passages from both; with 5, one side was sometimes missing
+    TOP_K_RERANK: int = 8
     RELEVANCE_THRESHOLD: float = -3.0
     MAX_QUERY_REWRITES: int = 1
     CHAT_HISTORY_TURNS: int = 3

@@ -49,7 +49,7 @@ async def test_generate_keeps_document_chunks_together_and_in_order(monkeypatch)
         captured["prompt"] = prompt_value.to_string()
         return AIMessage(content="ok")
 
-    monkeypatch.setattr(rag_pipeline, "ChatGroq", lambda **kwargs: RunnableLambda(fake_llm))
+    monkeypatch.setattr(rag_pipeline, "answer_llm", lambda: RunnableLambda(fake_llm))
 
     docs = [
         _chunk("inv-1", 1, "INV1-TOTAL 80.181,00"),
@@ -67,13 +67,34 @@ async def test_generate_keeps_document_chunks_together_and_in_order(monkeypatch)
     assert first.index("INV1-HEADER") < first.index("INV1-TOTAL")
     assert "INV2" not in first
     assert second.index("INV2-HEADER") < second.index("INV2-TOTAL")
-    # Passage numbers follow the reranked order, which is also the order of the returned sources
-    assert "[3] INV1-HEADER" in first and "[1] INV1-TOTAL" in first
-    assert "[4] INV2-HEADER" in second and "[2] INV2-TOTAL" in second
+    # Labels follow the reading order, which is also the order of the returned sources
+    assert "[#A] INV1-HEADER" in first and "[#B] INV1-TOTAL" in first
+    assert "[#C] INV2-HEADER" in second and "[#D] INV2-TOTAL" in second
+    assert [d["payload"]["text"][:6] for d in result["reranked_docs"]] == ["INV1-H", "INV1-T", "INV2-H", "INV2-T"]
 
 
-def test_model_specific_citation_markers_are_normalized():
-    assert rag_pipeline._normalize_citations("Total is $5【1】【3†L2-L4】.") == "Total is $5[1][3]."
+@pytest.mark.asyncio
+async def test_generate_retries_an_empty_answer(monkeypatch):
+    replies = iter(["", "The fee is $100 [#A]."])
+    monkeypatch.setattr(
+        rag_pipeline, "answer_llm", lambda: RunnableLambda(lambda _: AIMessage(content=next(replies)))
+    )
+
+    result = await generate_node({"question": "Fee?", "reranked_docs": [_chunk("a", 0, "Fee $100")]})
+
+    assert result["answer"] == "The fee is $100[1]."
+
+
+@pytest.mark.asyncio
+async def test_failed_rewrite_searches_with_the_original_question(monkeypatch):
+    def unavailable(_):
+        raise RuntimeError("no quota")
+
+    monkeypatch.setattr(rag_pipeline, "fast_llm", lambda: RunnableLambda(unavailable))
+
+    result = await rag_pipeline.rewrite_query_node({"question": "Total?"})
+
+    assert result == {"search_query": "Total?", "rewrite_attempts": 1}
 
 
 @pytest.mark.asyncio

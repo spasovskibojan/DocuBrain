@@ -1,22 +1,20 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import api from '../services/api';
+import { errorMessage } from '../services/errors';
 
 const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
 const WAKE_POLL_INTERVAL_MS = 3000;
 const WAKE_MAX_ATTEMPTS = 40;
-
-function errorMessage(err, fallback) {
-  const detail = err.response?.data?.detail;
-  // If FastAPI returns a Pydantic validation error (array of objects), stringify it
-  if (Array.isArray(detail)) return detail.map(e => e.msg).join(', ');
-  return detail || fallback;
-}
+// A running server answers sooner, so the message about starting it would only flash
+const SHOW_STARTING_AFTER_MS = 1500;
+const REPO_URL = 'https://github.com/spasovskibojan/DocuBrain';
 
 // The free host stops the server when idle, so the first visit waits for it to start
 function useServerReady() {
   const [status, setStatus] = useState('checking');
   const [retryKey, setRetryKey] = useState(0);
+  const [isSlow, setIsSlow] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -39,8 +37,10 @@ function useServerReady() {
     };
 
     poll(1);
+    const slowTimer = setTimeout(() => setIsSlow(true), SHOW_STARTING_AFTER_MS);
     return () => {
       cancelled = true;
+      clearTimeout(slowTimer);
       if (timerId) clearTimeout(timerId);
     };
   }, [retryKey]);
@@ -50,7 +50,7 @@ function useServerReady() {
     setRetryKey((k) => k + 1);
   };
 
-  return { status, retry };
+  return { status, isStarting: status === 'checking' && isSlow, retry };
 }
 
 export default function Login() {
@@ -59,8 +59,13 @@ export default function Login() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
-  const { status: serverStatus, retry: retryServer } = useServerReady();
+  const { status: serverStatus, isStarting, retry: retryServer } = useServerReady();
+  const [sessionExpired] = useState(() => sessionStorage.getItem('sessionExpired') === 'true');
   const serverReady = serverStatus === 'ready';
+
+  useEffect(() => {
+    sessionStorage.removeItem('sessionExpired');
+  }, []);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -74,7 +79,7 @@ export default function Login() {
       });
       
       localStorage.setItem('token', response.data.access_token);
-      navigate('/dashboard');
+      navigate('/dashboard', { replace: true });
     } catch (err) {
       setError(errorMessage(err, 'Failed to login'));
     } finally {
@@ -89,7 +94,7 @@ export default function Login() {
     try {
       const response = await api.post('/auth/demo');
       localStorage.setItem('token', response.data.access_token);
-      navigate('/dashboard');
+      navigate('/chat', { replace: true });
     } catch (err) {
       setError(errorMessage(err, 'Failed to start the demo'));
     } finally {
@@ -99,13 +104,23 @@ export default function Login() {
 
   return (
     <div className="container d-flex justify-content-center align-items-center" style={{minHeight: '80vh'}}>
-      <div className="glass-card p-5" style={{width: '100%', maxWidth: '400px'}}>
+      <div className="glass-card p-4 p-md-5" style={{width: '100%', maxWidth: '400px'}}>
         <div className="text-center mb-4">
-          <h2 className="fw-bold mb-1">Welcome Back</h2>
-          <p className="text-secondary">Sign in to your DocuBrain account</p>
+          <h2 className="fw-bold mb-1">{DEMO_MODE ? 'Ask your documents' : 'Welcome Back'}</h2>
+          <p className="text-secondary mb-0">
+            {DEMO_MODE
+              ? 'DocuBrain answers questions about contracts, invoices and reports, and shows the passage behind every answer.'
+              : 'Sign in to your DocuBrain account'}
+          </p>
+          {DEMO_MODE && <a className="small" href={REPO_URL} target="_blank" rel="noopener noreferrer">View the code on GitHub</a>}
         </div>
         
-        {serverStatus === 'checking' && (
+        {sessionExpired && (
+          <div className="alert alert-info py-2 small">
+            {DEMO_MODE ? 'Your demo workspace has expired. Start a new one below.' : 'Your session has expired. Please sign in again.'}
+          </div>
+        )}
+        {isStarting && (
           <div className="alert alert-info py-2 small">
             Starting the server. Free hosting sleeps when idle, so this can take up to a minute.
           </div>
@@ -126,15 +141,16 @@ export default function Login() {
               {loading ? 'Preparing your demo...' : 'Try the demo'}
             </button>
             <p className="text-secondary small text-center mb-4">
-              Opens a private workspace with sample contracts, invoices and a report. It is deleted after 24 hours.
+              No sign-up. Opens a private workspace with sample documents that expires after 24 hours. Text is processed by external AI services, so please do not upload confidential files.
             </p>
           </>
         )}
         
         <form onSubmit={handleLogin}>
           <div className="mb-3">
-            <label className="form-label text-secondary small">Email address</label>
+            <label className="form-label text-secondary small" htmlFor="email">Email address</label>
             <input 
+              id="email"
               type="email" 
               className="form-control" 
               value={email}
@@ -143,8 +159,9 @@ export default function Login() {
             />
           </div>
           <div className="mb-4">
-            <label className="form-label text-secondary small">Password</label>
+            <label className="form-label text-secondary small" htmlFor="password">Password</label>
             <input 
+              id="password"
               type="password" 
               className="form-control" 
               value={password}

@@ -1,28 +1,41 @@
 import { useState, useRef, useEffect } from 'react';
-import { Send, Bot, User, FileText, Trash2 } from 'lucide-react';
-import Markdown from '../components/Markdown';
+import { Send, Bot, Trash2 } from 'lucide-react';
+import ChatMessage from '../components/ChatMessage';
+import useDocuments from '../hooks/useDocuments';
 import api from '../services/api';
+import { errorMessage } from '../services/errors';
 
 const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
 const SLOW_ANSWER_MS = 5000;
+const MAX_QUESTION_LENGTH = 2000;
+const GREETING = {
+  role: 'ai',
+  content: DEMO_MODE
+    ? 'Hello! Ask me anything about the sample contracts, invoices and annual report, or upload your own PDF.'
+    : 'Hello! Ask me anything about the documents you uploaded.',
+  sources: null,
+};
 
 export default function Chat() {
-  const [messages, setMessages] = useState([
-    { role: 'ai', content: 'Hello! Ask me anything about the documents you uploaded.', sources: null }
-  ]);
+  const [messages, setMessages] = useState([GREETING]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const [documents, setDocuments] = useState([]);
-  const [sampleQuestions, setSampleQuestions] = useState([]);
+  const { documents, error: documentsError } = useDocuments();
+  const [sampleQuestions, setSampleQuestions] = useState(null);
   const [isSlow, setIsSlow] = useState(false);
   const [selectedDocId, setSelectedDocId] = useState('');
   const endOfMessagesRef = useRef(null);
 
   useEffect(() => {
-    fetchHistory();
-    api.get('/documents/')
-      .then(res => setDocuments(res.data.documents || []))
-      .catch(err => console.error('Failed to load documents', err));
+    api.get('/query/history')
+      .then(res => setMessages([
+        GREETING,
+        ...(res.data || []).flatMap(item => [
+          { role: 'user', content: item.question, sources: null },
+          { role: 'ai', content: item.answer, sources: item.source_chunks },
+        ]),
+      ]))
+      .catch(err => console.error('Failed to load chat history', err));
     if (DEMO_MODE) {
       api.get('/query/samples')
         .then(res => setSampleQuestions(res.data || []))
@@ -30,31 +43,12 @@ export default function Chat() {
     }
   }, []);
 
-  const fetchHistory = async () => {
-    try {
-      const response = await api.get('/query/history');
-      if (response.data && response.data.length > 0) {
-        const historyMessages = [];
-        response.data.forEach(item => {
-          historyMessages.push({ role: 'user', content: item.question, sources: null });
-          historyMessages.push({ role: 'ai', content: item.answer, sources: item.source_chunks });
-        });
-        setMessages([
-          { role: 'ai', content: 'Hello! Ask me anything about the documents you uploaded.', sources: null },
-          ...historyMessages
-        ]);
-      }
-    } catch (err) {
-      console.error('Failed to load chat history', err);
-    }
-  };
-
   const handleClearChat = async () => {
     if (!window.confirm('Are you sure you want to clear your chat history?')) return;
     
     try {
       await api.delete('/query/history');
-      setMessages([{ role: 'ai', content: 'Hello! Ask me anything about the documents you uploaded.', sources: null }]);
+      setMessages([GREETING]);
     } catch (err) {
       console.error('Failed to clear chat history', err);
     }
@@ -92,7 +86,7 @@ export default function Chat() {
         }
       ]);
     } catch (err) {
-      setMessages(prev => [...prev, { role: 'ai', content: 'Sorry, I encountered an error answering that.', sources: null }]);
+      setMessages(prev => [...prev, { role: 'ai', content: errorMessage(err, 'Sorry, I encountered an error answering that.'), sources: null }]);
     } finally {
       clearTimeout(slowTimer);
       setIsSlow(false);
@@ -101,9 +95,9 @@ export default function Chat() {
   };
 
   return (
-    <div className="container py-2" style={{height: 'calc(100vh - 100px)'}}>
+    <div className="container chat-page">
       <div className="glass-card d-flex flex-column h-100 overflow-hidden">
-        <div className="p-4 border-bottom d-flex justify-content-between align-items-center" style={{borderColor: 'var(--border-color)'}}>
+        <div className="p-3 p-md-4 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2" style={{borderColor: 'var(--border-color)'}}>
           <h5 className="mb-0 fw-bold d-flex align-items-center gap-2">
             <Bot className="text-primary" /> AI Assistant
           </h5>
@@ -113,7 +107,7 @@ export default function Chat() {
               style={{maxWidth: '240px'}}
               value={selectedDocId}
               onChange={e => setSelectedDocId(e.target.value)}
-              title="Search scope"
+              aria-label="Documents to search"
             >
               <option value="">All documents</option>
               {documents.map(doc => <option key={doc.id} value={doc.id}>{doc.filename}</option>)}
@@ -128,30 +122,8 @@ export default function Chat() {
           </div>
         </div>
 
-        <div className="flex-grow-1 overflow-auto p-4 d-flex flex-column gap-4">
-          {messages.map((msg, idx) => (
-            <div key={idx} className={`d-flex flex-column ${msg.role === 'user' ? 'align-items-end' : 'align-items-start'}`}>
-              <div className="d-flex align-items-end gap-2 mb-1">
-                {msg.role === 'ai' && <div className="chat-avatar bg-primary bg-opacity-25 rounded-circle"><Bot size={16} className="text-primary" /></div>}
-                <div className={msg.role === 'user' ? 'chat-user' : 'chat-ai'}>
-                  {msg.role === 'ai' ? <Markdown sources={msg.sources}>{msg.content}</Markdown> : <div style={{whiteSpace: 'pre-wrap'}}>{msg.content}</div>}
-                </div>
-                {msg.role === 'user' && <div className="chat-avatar bg-secondary rounded-circle"><User size={16} className="text-white" /></div>}
-              </div>
-
-              {msg.sources && msg.sources.length > 0 && (
-                <div className="ms-5 ps-2 mt-2 d-flex flex-wrap gap-2">
-                  <span className="text-secondary small me-1">Sources:</span>
-                  {msg.sources.map((source, i) => (
-                    <div key={i} className="source-badge d-flex align-items-center gap-1" title={source.chunk_text}>
-                      <FileText size={12} />
-                      [{i + 1}] {source.document_name} (Pg {source.page_number})
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
+        <div className="flex-grow-1 overflow-auto p-3 p-md-4 d-flex flex-column gap-4">
+          {messages.map((msg, idx) => <ChatMessage key={idx} {...msg} />)}
           {loading && (
             <div className="d-flex align-items-end gap-2">
               <div className="chat-avatar bg-primary bg-opacity-25 rounded-circle"><Bot size={16} className="text-primary" /></div>
@@ -167,8 +139,14 @@ export default function Chat() {
         </div>
 
         <div className="p-3 border-top" style={{backgroundColor: '#f1f5f9', borderColor: 'var(--border-color)'}}>
-          {sampleQuestions.length > 0 && (
-            <div className="d-flex flex-wrap gap-2 mb-3">
+          {documentsError && <div className="alert alert-danger py-2 small">{documentsError}</div>}
+          {sampleQuestions?.length === 0 && (
+            <p className="text-secondary small mb-2">
+              The sample questions are hidden because you added or removed a document.
+            </p>
+          )}
+          {sampleQuestions?.length > 0 && (
+            <div className="sample-questions">
               {sampleQuestions.map(question => (
                 <button
                   key={question}
@@ -187,6 +165,8 @@ export default function Chat() {
               type="text"
               className="form-control rounded-pill px-4"
               placeholder="Ask a question about your documents..."
+              aria-label="Your question"
+              maxLength={MAX_QUESTION_LENGTH}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               disabled={loading}
@@ -194,7 +174,8 @@ export default function Chat() {
             />
             <button 
               type="submit" 
-              className="btn btn-primary rounded-circle d-flex align-items-center justify-content-center p-0"
+              aria-label="Send question"
+              className="btn btn-primary rounded-circle d-flex align-items-center justify-content-center flex-shrink-0 p-0"
               style={{width: '46px', height: '46px'}}
               disabled={!input.trim() || loading}
             >

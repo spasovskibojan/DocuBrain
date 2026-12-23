@@ -96,7 +96,24 @@ body {
   background: #e2e8f0;
 }
 
+.source-badge.active {
+  background: var(--accent-color);
+  color: white;
+}
+
+.source-passage {
+  font-size: 0.85rem;
+  white-space: pre-wrap;
+  background: #f1f5f9;
+  border-left: 3px solid var(--accent-color);
+  border-radius: 4px;
+  padding: 10px 14px;
+}
+
 .citation {
+  border: none;
+  /* Bootstrap sets the line height of superscripts to zero */
+  line-height: 1.5;
   font-size: 0.7rem;
   font-weight: 600;
   color: var(--accent-color);
@@ -104,7 +121,7 @@ body {
   border-radius: 4px;
   padding: 0 4px;
   margin-left: 2px;
-  cursor: help;
+  cursor: pointer;
 }
 
 .navbar {
@@ -113,6 +130,99 @@ body {
 }
 .navbar-brand, .nav-link {
   color: #ffffff !important;
+}
+
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+}
+
+.nav-links .nav-link {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  text-decoration: none;
+}
+
+.nav-links .nav-link:hover, .nav-links .nav-link.active {
+  border-bottom-color: #ffffff;
+}
+
+/* Pages grow with their content; the chat fills the screen and scrolls inside */
+.app-shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-main {
+  flex: 1;
+  min-height: 0;
+  padding: 1.5rem;
+}
+
+.app-shell:has(.chat-page) {
+  height: 100dvh;
+}
+
+.chat-page {
+  height: 100%;
+}
+
+.chat-message {
+  min-width: 0;
+}
+
+.sample-questions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.upload-area {
+  width: 100%;
+  background-color: #f1f5f9;
+}
+
+@media (max-width: 767.98px) {
+  .nav-links {
+    width: 100%;
+    justify-content: space-between;
+    gap: 0.25rem;
+    margin-top: 0.5rem;
+  }
+
+  .nav-links .nav-link {
+    flex-direction: column;
+    gap: 0.15rem;
+    font-size: 0.75rem;
+  }
+
+  .app-main {
+    padding: 0.75rem 0.25rem;
+  }
+
+  .sample-questions {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 0.25rem;
+    scrollbar-width: none;
+  }
+
+  .sample-questions .btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .chat-ai, .chat-user {
+    max-width: 100%;
+  }
 }
 
 @keyframes spin {

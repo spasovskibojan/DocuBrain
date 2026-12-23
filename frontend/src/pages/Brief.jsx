@@ -1,22 +1,17 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { Zap } from 'lucide-react';
+import DocumentSelect from '../components/DocumentSelect';
 import Markdown from '../components/Markdown';
+import useDocuments from '../hooks/useDocuments';
 import api from '../services/api';
+import { errorMessage } from '../services/errors';
 
 export default function Brief() {
-  const [documents, setDocuments] = useState([]);
+  const { documents, loading, error: documentsError } = useDocuments();
   const [selectedDocId, setSelectedDocId] = useState('');
-  const [loadingDocs, setLoadingDocs] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
-
-  useEffect(() => {
-    api.get('/documents/').then(res => {
-      setDocuments(res.data.documents || []);
-      setLoadingDocs(false);
-    });
-  }, []);
 
   const handleGenerate = async (e) => {
     e.preventDefault();
@@ -29,7 +24,7 @@ export default function Brief() {
       const res = await api.post(`/workflows/executive-brief?document_id=${selectedDocId}`);
       setResult(res.data.brief);
     } catch (err) {
-      setError('Failed to generate brief.');
+      setError(errorMessage(err, 'Failed to generate brief.'));
     } finally {
       setGenerating(false);
     }
@@ -46,15 +41,19 @@ export default function Brief() {
           <div className="glass-card p-4">
             <h5 className="fw-bold mb-3">Target Document</h5>
             <form onSubmit={handleGenerate}>
-              <select className="form-select mb-3" value={selectedDocId} onChange={e => setSelectedDocId(e.target.value)} required>
-                <option value="" disabled>{loadingDocs ? 'Loading...' : 'Select document...'}</option>
-                {documents.map(doc => <option key={doc.id} value={doc.id}>{doc.filename}</option>)}
-              </select>
-              <button className="btn btn-danger w-100" disabled={!selectedDocId || generating}>
+              <DocumentSelect
+                label="Document"
+                documents={documents}
+                loading={loading}
+                error={documentsError}
+                value={selectedDocId}
+                onChange={setSelectedDocId}
+              />
+              <button className="btn btn-primary w-100" disabled={!selectedDocId || generating}>
                 {generating ? 'Analyzing...' : 'Generate Brief'}
               </button>
             </form>
-            {error && <div className="alert alert-danger mt-3 py-2 small">{error}</div>}
+            {(error || documentsError) && <div className="alert alert-danger mt-3 py-2 small">{error || documentsError}</div>}
           </div>
         </div>
         <div className="col-md-8">

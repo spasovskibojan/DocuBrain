@@ -6,12 +6,14 @@
 #   .\deploy\deploy.ps1 -Platform modal
 #   .\deploy\deploy.ps1 -Only backend
 #   .\deploy\deploy.ps1 -Only seed -SamplesDir C:\path\to\samples
+#   .\deploy\deploy.ps1 -Only seed -RefreshAnswers         # after changing the prompt or retrieval
 
 param(
     [ValidateSet("all", "backend", "seed", "frontend")][string]$Only = "all",
     [ValidateSet("render", "huggingface", "modal")][string]$Platform = "render",
     [string]$ApiUrl = "",
     [string]$SamplesDir = "",
+    [switch]$RefreshAnswers,
     [string]$Modal = "$env:LOCALAPPDATA\docubrain-deploy-venv\Scripts\modal.exe"
 )
 
@@ -20,6 +22,8 @@ $AppName = "docubrain"
 $SeedImage = "docubrain-backend:demo"
 $PagesBranch = "gh-pages"
 $SpaceName = "docubrain"
+# Keep in step with the routes in frontend/src/App.jsx
+$AppRoutes = "login", "dashboard", "upload", "chat", "workflows", "workflows/extractor", "workflows/brief", "workflows/diff"
 
 $Root = Split-Path $PSScriptRoot -Parent
 $EnvFile = Join-Path $PSScriptRoot "backend.env"
@@ -93,7 +97,9 @@ function Seed-Demo {
     Write-Host "Loading the sample documents into the demo template..." -ForegroundColor Cyan
     docker build -t $SeedImage (Join-Path $Root "backend")
     Assert-Ok "seed image build"
-    docker run --rm --env-file $EnvFile -v "${SamplesDir}:/samples:ro" $SeedImage python -m scripts.seed_demo /samples
+    $seedOptions = @()
+    if ($RefreshAnswers) { $seedOptions += "--refresh-answers" }
+    docker run --rm --env-file $EnvFile -v "${SamplesDir}:/samples:ro" $SeedImage python -m scripts.seed_demo /samples @seedOptions
     Assert-Ok "seed demo"
 }
 
@@ -101,7 +107,13 @@ function Publish-Pages($repo, $distDir) {
     $publishDir = Join-Path ([System.IO.Path]::GetTempPath()) "docubrain-pages-$([guid]::NewGuid())"
     Copy-Item $distDir $publishDir -Recurse
     # GitHub Pages answers unknown paths with 404.html, so deep links still load the app
-    Copy-Item (Join-Path $publishDir "index.html") (Join-Path $publishDir "404.html")
+    $index = Join-Path $publishDir "index.html"
+    Copy-Item $index (Join-Path $publishDir "404.html")
+    # A page for each known route, so refreshing it does not return status 404
+    foreach ($route in $AppRoutes) {
+        New-Item (Join-Path $publishDir $route) -ItemType Directory -Force | Out-Null
+        Copy-Item $index (Join-Path $publishDir "$route/index.html")
+    }
     New-Item (Join-Path $publishDir ".nojekyll") -ItemType File | Out-Null
     try {
         git -C $publishDir init -q -b $PagesBranch

@@ -34,24 +34,33 @@ class RedisClient:
             await self._client.aclose()
 
 
-    async def get_cached_query(
-        self, question: str, user_id: str, document_id: Optional[str] = None
-    ) -> Optional[dict]:
-        """Return a previously cached answer, or None on cache miss / Redis failure."""
+    async def query_key(self, question: str, user_id: str, document_id: Optional[str] = None) -> Optional[str]:
+        """
+        Cache key of an answer, or None if Redis is unavailable. Read it once, before the answer is generated:
+        an answer about a library that changed meanwhile is then saved under the old version and never served.
+        """
         try:
-            key = await self._query_key(question, user_id, document_id)
+            return await self._query_key(question, user_id, document_id)
+        except Exception as e:
+            logger.warning("Redis cache key failed: %s", e)
+            return None
+
+    async def get_cached_query(self, key: Optional[str]) -> Optional[dict]:
+        """Return a previously cached answer, or None on cache miss / Redis failure."""
+        if key is None:
+            return None
+        try:
             raw = await self._client.get(key)
             return json.loads(raw) if raw else None
         except Exception as e:
             logger.warning("Redis cache read failed: %s", e)
             return None
 
-    async def set_cached_query(
-        self, question: str, user_id: str, response: dict, document_id: Optional[str] = None
-    ) -> None:
+    async def set_cached_query(self, key: Optional[str], response: dict) -> None:
         """Cache an answer with the configured TTL."""
+        if key is None:
+            return
         try:
-            key = await self._query_key(question, user_id, document_id)
             await self._client.setex(key, settings.CACHE_TTL_SECONDS, json.dumps(response))
         except Exception as e:
             logger.warning("Redis cache write failed: %s", e)

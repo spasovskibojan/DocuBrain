@@ -1,13 +1,16 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
-from fastapi import FastAPI, Response, status
+from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
+from app.core.body_limit import BodySizeLimitMiddleware
 from app.core.config import settings
 from app.core.database import engine
 from app.core.redis_client import redis_client
@@ -19,6 +22,7 @@ from app.api.documents import router as documents_router
 from app.api.query import router as query_router
 from app.api.workflows import router as workflows_router
 
+logger = logging.getLogger(__name__)
 
 MIGRATION_LOCK_ID = 841_502
 
@@ -61,6 +65,19 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+
+@app.middleware("http")
+async def report_unhandled_errors(request: Request, call_next):
+    """Without this, an unexpected error has no CORS headers and the browser reports it as a network failure."""
+    try:
+        return await call_next(request)
+    except Exception:
+        logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+        return JSONResponse({"detail": "Something went wrong on the server. Please try again."}, status_code=500)
+
+
+app.add_middleware(BodySizeLimitMiddleware)
+# Added last, so its headers are also set on the responses above
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,

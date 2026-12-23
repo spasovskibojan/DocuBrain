@@ -2,7 +2,9 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
+
+MAX_QUESTION_LENGTH = 2000
 
 
 class SourceChunk(BaseModel):
@@ -15,8 +17,17 @@ class SourceChunk(BaseModel):
 
 
 class QueryRequest(BaseModel):
-    question: str
+    question: str = Field(max_length=MAX_QUESTION_LENGTH)
     document_id: Optional[uuid.UUID] = None  # None = search all user's documents
+
+    @field_validator("question")
+    @classmethod
+    def clean_question(cls, value: str) -> str:
+        # Postgres cannot store NUL characters
+        value = value.replace("\x00", "").strip()
+        if not value:
+            raise ValueError("The question is empty")
+        return value
 
 
 class QueryResponse(BaseModel):
