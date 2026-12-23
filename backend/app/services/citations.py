@@ -8,7 +8,11 @@ import unicodedata
 PASSAGE_LABELS = string.ascii_uppercase
 LABEL_GROUP = re.compile(r"[\[【][^\[\]【】#]*((?:#[A-Z]\b[^\[\]【】#]*)+)[\]】]")
 
-NUMBER_GROUP = re.compile(r"(?:\s*\[\d+\])+")
+# Labels that match no passage, such as [#8.1] for a clause
+UNKNOWN_LABEL = re.compile(r"\s*[\[【]\s*#[\w.]{1,6}\s*[\]】]")
+
+# At most two digits, so a year in brackets is not read as a citation
+NUMBER_GROUP = re.compile(r"(?:\s*\[\d{1,2}\])+")
 TOKEN = re.compile(r"\d[\d,]*(?:\.\d+)?|[a-z]{4,}")
 NUMBER_WEIGHT = 2
 # Enough of a word to match "terminate" with "termination"
@@ -25,7 +29,7 @@ def labels_to_numbers(answer: str, passage_count: int) -> str:
         cited = [PASSAGE_LABELS.index(label) + 1 for label in re.findall(r"#([A-Z])", match.group(1))]
         return "".join(f"[{number}]" for number in cited if number <= passage_count)
 
-    return LABEL_GROUP.sub(numbers, answer)
+    return UNKNOWN_LABEL.sub("", LABEL_GROUP.sub(numbers, answer))
 
 
 def _tokens(text: str) -> set[str]:

@@ -26,6 +26,12 @@ function Wait-StatefulSet($name) {
 
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
+# Without it the cluster would sign logins with the public placeholder from 01-secrets.yaml
+if (-not (Get-Content .env -ErrorAction SilentlyContinue | Select-String -Pattern '^\s*SECRET_KEY\s*=\s*["'']?[^\s"'']' -Quiet)) {
+    Write-Host "FAILED: SECRET_KEY is missing in .env, see Getting started in README.md" -ForegroundColor Red
+    exit 1
+}
+
 Write-Host "[1/7] Building the app images and pulling the database images..." -ForegroundColor Cyan
 docker build -t $BackendImage backend
 Assert-Ok "backend image build"

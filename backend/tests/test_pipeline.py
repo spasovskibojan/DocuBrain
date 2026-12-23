@@ -86,6 +86,24 @@ async def test_generate_retries_an_empty_answer(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_reformat_asks_again_after_an_empty_message(monkeypatch):
+    replies = iter(["", "Short answer [1]."])
+    monkeypatch.setattr(rag_pipeline, "fast_llm", lambda: RunnableLambda(lambda _: AIMessage(content=next(replies))))
+
+    assert await rag_pipeline.reformat_answer("Long answer [1].", "shorter") == "Short answer [1]."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply", ["[1, 2]", "null", "not json", '{"type": "question", "question": ["fee"]}'])
+async def test_unusable_follow_up_reply_keeps_the_question(monkeypatch, reply):
+    monkeypatch.setattr(rag_pipeline, "fast_llm", lambda: RunnableLambda(lambda _: AIMessage(content=reply)))
+
+    result = await rag_pipeline.condense_question("And the total?", [{"question": "Vendor?", "answer": "Acme"}])
+
+    assert result == ("And the total?", False)
+
+
+@pytest.mark.asyncio
 async def test_failed_rewrite_searches_with_the_original_question(monkeypatch):
     def unavailable(_):
         raise RuntimeError("no quota")

@@ -1,20 +1,29 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FileText, Plus, Trash2 } from 'lucide-react';
+import { FileText, Loader2, Plus, Trash2 } from 'lucide-react';
 import useDocuments from '../hooks/useDocuments';
 import api from '../services/api';
 import { errorMessage } from '../services/errors';
 
 export default function Dashboard() {
   const { documents, setDocuments, loading, error, reload } = useDocuments();
+  const [deletingId, setDeletingId] = useState(null);
 
   const handleDelete = async (docId) => {
     if (!window.confirm("Are you sure you want to delete this document?")) return;
+    setDeletingId(docId);
     try {
       await api.delete(`/documents/${docId}`);
-      setDocuments(prev => prev.filter(doc => doc.id !== docId));
     } catch (err) {
-      alert(errorMessage(err, 'Failed to delete document'));
+      const alreadyDeleted = err.response?.status === 404;
+      if (!alreadyDeleted) {
+        alert(errorMessage(err, 'Failed to delete document'));
+        return;
+      }
+    } finally {
+      setDeletingId(null);
     }
+    setDocuments(prev => prev.filter(doc => doc.id !== docId));
   };
 
   const formatDate = (dateString) => {
@@ -65,11 +74,15 @@ export default function Dashboard() {
                     className="btn btn-sm btn-link text-danger p-0"
                     title="Delete document"
                     aria-label={`Delete ${doc.filename}`}
+                    disabled={deletingId !== null}
                   >
-                    <Trash2 size={18} />
+                    {deletingId === doc.id ? <Loader2 size={18} className="spin" /> : <Trash2 size={18} />}
                   </button>
                 </div>
                 <h6 className="fw-bold text-truncate mb-1" title={doc.filename}>{doc.filename}</h6>
+                {!doc.is_processed && (
+                  <div className="small text-danger mt-2">Not ready yet. If this stays, delete it and upload it again.</div>
+                )}
                 <div className="d-flex justify-content-between text-secondary small mt-3">
                   <span>{Math.max(1, Math.round(doc.file_size_bytes / 1024))} KB</span>
                   <span>{formatDate(doc.uploaded_at)}</span>

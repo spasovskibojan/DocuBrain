@@ -12,11 +12,13 @@ const components = {
   a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>,
 };
 
-// Turns [n] markers into links so they can be rendered as citation chips
+const CODE_OR_CITATION = /(```[\s\S]*?```|`[^`]*`)|\[(\d+)\]/g;
+
+// Turns [n] markers outside code into links so they can be rendered as citation chips
 function linkCitations(text, sources) {
   if (!sources?.length) return text;
-  return text.replace(/\[(\d+)\](?!\()/g, (marker, n) =>
-    sources[n - 1] ? `[${n}](#source-${n})` : marker
+  return text.replace(CODE_OR_CITATION, (marker, code, n) =>
+    !code && sources[n - 1] ? `[${n}](#source-${n})` : marker
   );
 }
 

@@ -1,10 +1,11 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Upload as UploadIcon, FileText, CheckCircle } from 'lucide-react';
 import { errorMessage } from '../services/errors';
 import { MAX_FILE_SIZE_MB, pdfProblem, uploadPdf } from '../services/upload';
 
 const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
+const REDIRECT_AFTER_MS = 2000;
 
 export default function Upload() {
   const [file, setFile] = useState(null);
@@ -13,6 +14,12 @@ export default function Upload() {
   const [success, setSuccess] = useState(false);
   const fileInputRef = useRef(null);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!success) return;
+    const redirectTimer = setTimeout(() => navigate('/dashboard'), REDIRECT_AFTER_MS);
+    return () => clearTimeout(redirectTimer);
+  }, [success, navigate]);
 
   const handleFileSelect = (e) => {
     const selectedFile = e.target.files[0];
@@ -30,7 +37,6 @@ export default function Upload() {
     try {
       await uploadPdf(file);
       setSuccess(true);
-      setTimeout(() => navigate('/dashboard'), 2000);
     } catch (err) {
       setError(errorMessage(err, 'Failed to upload document'));
     } finally {
@@ -64,6 +70,7 @@ export default function Upload() {
               type="button"
               className="upload-area border border-2 border-dashed rounded-4 p-5 mb-4"
               onClick={() => fileInputRef.current.click()}
+              disabled={loading}
             >
               {file ? (
                 <>

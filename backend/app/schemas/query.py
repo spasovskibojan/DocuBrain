@@ -4,6 +4,8 @@ from typing import Optional
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.text import storable_text
+
 MAX_QUESTION_LENGTH = 2000
 
 
@@ -23,8 +25,7 @@ class QueryRequest(BaseModel):
     @field_validator("question")
     @classmethod
     def clean_question(cls, value: str) -> str:
-        # Postgres cannot store NUL characters
-        value = value.replace("\x00", "").strip()
+        value = storable_text(value).strip()
         if not value:
             raise ValueError("The question is empty")
         return value

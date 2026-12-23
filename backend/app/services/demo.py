@@ -1,6 +1,9 @@
+import asyncio
 import logging
 import secrets
 import uuid
+from collections import Counter
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
@@ -35,6 +38,11 @@ async def get_template_user(db: AsyncSession) -> User:
     return template
 
 
+def _library(documents: Sequence[Document]) -> Counter:
+    # The size tells a sample from a different file uploaded under the same name
+    return Counter((document.filename, document.file_size_bytes) for document in documents)
+
+
 async def get_sample_answers(db: AsyncSession, user: User) -> dict[str, dict]:
     """
     Answers the pipeline already gave to the template user, keyed by question. They hold only while the guest has
@@ -44,13 +52,12 @@ async def get_sample_answers(db: AsyncSession, user: User) -> dict[str, dict]:
         return {}
 
     template_id = await db.scalar(select(User.id).where(User.email == settings.DEMO_TEMPLATE_EMAIL))
-    template_files = await db.scalars(select(Document.filename).where(Document.user_id == template_id))
-    guest_rows = await db.execute(select(Document.filename, Document.id).where(Document.user_id == user.id))
-    guest_documents = [(filename, str(document_id)) for filename, document_id in guest_rows.all()]
-    if sorted(template_files.all()) != sorted(filename for filename, _ in guest_documents):
+    template_documents = (await db.scalars(select(Document).where(Document.user_id == template_id))).all()
+    guest_documents = (await db.scalars(select(Document).where(Document.user_id == user.id))).all()
+    if _library(template_documents) != _library(guest_documents):
         return {}
 
-    ids_by_name = dict(guest_documents)
+    ids_by_name = {document.filename: str(document.id) for document in guest_documents}
     history = await db.scalars(
         select(QueryHistory).where(QueryHistory.user_id == template_id).order_by(QueryHistory.created_at)
     )
@@ -90,7 +97,7 @@ async def create_guest(db: AsyncSession) -> User:
 
     guest = User(
         email=f"guest-{uuid.uuid4().hex[:12]}@{GUEST_EMAIL_DOMAIN}",
-        hashed_password=hash_password(secrets.token_urlsafe(32)),
+        hashed_password=await asyncio.to_thread(hash_password, secrets.token_urlsafe(32)),
         company_name="Demo guest",
     )
     db.add(guest)

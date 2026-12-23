@@ -6,7 +6,7 @@
 
 <p align="center">
   Chat with your PDFs, extract invoice data, compare documents and summarize them.<br/>
-  Every answer is grounded in your documents and cites the exact passages it came from.
+  Answers are grounded in your documents and cite the exact passages they came from.
 </p>
 
 <p align="center">
@@ -43,7 +43,7 @@
 - Uploaded PDFs are parsed in a child process with memory and time limits, so a malicious file cannot take the server down.
 - When the answer model is out of quota, the smaller model answers instead; if both are, the user is told when to try again.
 - Repeated questions are answered from a Redis cache, invalidated when the user's documents change.
-- Langfuse tracing of every request (pipeline steps, prompts, latency, token usage), enabled by setting the Langfuse keys.
+- Langfuse tracing of every AI request (pipeline steps, prompts, latency, token usage), enabled by setting the Langfuse keys.
 
 ---
 
@@ -84,7 +84,7 @@ flowchart LR
 ```
 
 1. The upload is checked for extension, size and the `%PDF-` header.
-2. `pdfplumber` extracts text page by page; each page is split into 900-character chunks with 150 overlap, so every chunk keeps its page number. The size fits the 256-token input limit of the embedding model.
+2. `pdfplumber` extracts text page by page; each page is split into 900-character chunks with 150 overlap, so every chunk keeps its page number. For normal English text that fits the 256-token input limit of the embedding model; in chunks full of numbers the end can be cut from the dense vector, while BM25 still sees all of it.
 3. Each chunk is stored in Qdrant with two vectors: a 384-dim `all-MiniLM-L6-v2` embedding and a BM25 sparse vector computed by the Qdrant server.
 4. If any step fails, the document row is removed so the database never lists a document without vectors.
 
@@ -147,11 +147,11 @@ Workflows skip retrieval: they read the document's chunks directly by index. Inv
 |---|---|
 | Backend | FastAPI, async SQLAlchemy 2, asyncpg, Alembic, Pydantic v2 |
 | AI pipeline | LangGraph, LangChain, Groq (`openai/gpt-oss-120b` for answers and workflows, `openai/gpt-oss-20b` for query rewriting) |
-| Retrieval | Qdrant hybrid search (dense + BM25, RRF), Sentence Transformers `all-MiniLM-L6-v2`, cross-encoder `ms-marco-MiniLM-L-6-v2` |
+| Retrieval | Qdrant hybrid search (dense + BM25, RRF), `all-MiniLM-L6-v2` embeddings and `ms-marco-MiniLM-L-6-v2` cross-encoder as ONNX models (`fastembed`) |
 | Data | PostgreSQL 16 (JSONB for cited sources in chat history), Redis 7 |
 | Observability | Langfuse |
 | Auth | JWT (`python-jose`), bcrypt |
-| Frontend | React 19, Vite, React Router, React Bootstrap, `react-markdown` |
+| Frontend | React 19, Vite, React Router, Bootstrap, `react-markdown` |
 | Infrastructure | Docker, Docker Compose, Kubernetes (k3d), Traefik Ingress, nginx, GitHub Actions |
 
 ---
@@ -173,8 +173,8 @@ GROQ_API_KEY=your_key_here
 SECRET_KEY=
 
 # Optional: tracing in Langfuse Cloud
-LANGFUSE_PUBLIC_KEY=pk-lf-...
-LANGFUSE_SECRET_KEY=sk-lf-...
+LANGFUSE_PUBLIC_KEY=
+LANGFUSE_SECRET_KEY=
 ```
 
 ```bash
@@ -187,7 +187,7 @@ docker compose up --build -d
 | API docs (Swagger) | http://localhost:8000/docs |
 | Qdrant dashboard | http://localhost:6333/dashboard |
 
-The first build takes a few minutes because it downloads the CPU build of PyTorch and both models into the image.
+The first build takes a few minutes because it installs the dependencies and downloads both models into the image.
 
 To run the whole stack on a local Kubernetes cluster instead, see [docs/deployment.md](docs/deployment.md), which also covers configuration and CI/CD.
 
@@ -199,7 +199,7 @@ To run the whole stack on a local Kubernetes cluster instead, see [docs/deployme
 docker compose exec backend pytest tests/ -v
 ```
 
-89 tests run against a real PostgreSQL database, with Qdrant and the LLM replaced by fakes, so the suite needs no API keys. They cover auth and rate limiting, upload validation, isolation between users, RAG routing and hybrid search, citation checks, quota handling, hostile PDFs, and the retry logic of the invoice extractor. GitHub Actions runs them with the frontend lint and build on every push and pull request, then builds and pushes the Docker images on `main`.
+112 tests run against a real PostgreSQL database, with Qdrant and the LLM replaced by fakes, so the suite needs no API keys. They cover auth and rate limiting, upload validation, isolation between users, RAG routing and hybrid search, citation checks, quota handling, hostile PDFs, and the retry logic of the invoice extractor. GitHub Actions runs them with the frontend lint and build on every pull request and every push to `main` or `deploy-render`, then builds and pushes the Docker images on `main`.
 
 ---
 
@@ -254,6 +254,7 @@ Limitations of this eval:
 - The sample documents are not included in the repository. To run the eval on your own documents, update `eval/dataset.json` and pass `--docs`.
 
 ```bash
+# Put your own PDFs in samples/ first, they are not included in the repository
 # Retrieval, inside the backend container
 docker compose cp eval backend:/tmp/eval
 docker compose cp samples backend:/tmp/samples
@@ -283,6 +284,8 @@ GROQ_API_KEY=... eval/.venv/Scripts/python eval/run_eval.py --docs samples --lab
 │   ├── components/
 │   └── services/         # Axios client with JWT interceptor
 ├── eval/                 # golden set, retrieval and end-to-end evaluation
+├── inference/            # model service of the public demo
+├── deploy/               # public demo setup
 ├── k8s/                  # Kubernetes manifests and start/stop scripts
 └── docs/
 ```
@@ -291,7 +294,7 @@ GROQ_API_KEY=... eval/.venv/Scripts/python eval/run_eval.py --docs samples --lab
 
 ## Limitations
 
-- Only text-based PDFs are supported; scanned documents are rejected because there is no OCR step.
-- To stay within the Groq free-tier limit of 8,000 tokens per minute, workflows on long documents read a sample of chunks instead of the full text. Typical invoices are short enough to be read in full; summaries and comparisons of longer documents can miss content.
+- Only text-based PDFs are supported; scanned documents are rejected because there is no OCR step, and values typed into fillable form fields are not read.
+- To stay within the Groq free-tier limit of 8,000 tokens per minute, workflows on long documents read a sample of chunks instead of the full text. Typical invoices are short enough to be read in full; summaries and comparisons of longer documents can miss content, and the page says so when only a part was read.
 - The citation check compares words and numbers, not meaning, and it never moves a citation to another document.
 - CORS is open to all origins by default; the public demo restricts it to the frontend domain with `CORS_ORIGINS`.

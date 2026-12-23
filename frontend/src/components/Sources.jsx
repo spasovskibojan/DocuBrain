@@ -1,7 +1,13 @@
+import { useEffect, useRef } from 'react';
 import { FileText } from 'lucide-react';
 
 export default function Sources({ sources, citedIndexes, openIndex, onToggle }) {
   const open = sources[openIndex];
+  const passageRef = useRef(null);
+
+  useEffect(() => {
+    passageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [openIndex]);
 
   return (
     <div className="ms-md-5 ps-md-2 mt-2">
@@ -20,7 +26,7 @@ export default function Sources({ sources, citedIndexes, openIndex, onToggle }) 
           </button>
         ))}
       </div>
-      {open && <div className="source-passage mt-2">{open.chunk_text}</div>}
+      {open && <div ref={passageRef} className="source-passage mt-2">{open.chunk_text}</div>}
     </div>
   );
 }

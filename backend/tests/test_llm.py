@@ -46,3 +46,14 @@ def test_used_up_quota_is_not_reported_as_a_crash():
 def test_unknown_errors_stay_generic():
     error = llm.llm_http_error(RuntimeError("secret detail"), "failed")
     assert (error.status_code, error.detail) == (500, "failed")
+
+
+@pytest.mark.parametrize("error_type, groq_status, expected_status", [
+    (groq.APIStatusError, 413, 413),
+    (groq.AuthenticationError, 401, 503),
+])
+def test_groq_errors_name_the_reason(error_type, groq_status, expected_status):
+    response = httpx.Response(groq_status, request=httpx.Request("POST", "http://groq"))
+    error = llm.llm_http_error(error_type("secret detail", response=response, body=None), "failed")
+    assert error.status_code == expected_status
+    assert error.detail not in ("failed", "secret detail")

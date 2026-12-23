@@ -86,3 +86,15 @@ async def test_reformatted_answer_is_checked_against_the_previous_sources(client
     assert response.json()["answer"] == "Fee: $3,200.00[1]."
     history = (await client.get("/api/query/history", headers=headers)).json()
     assert history[-1]["answer"] == "Fee: $3,200.00[1]."
+
+
+@pytest.mark.parametrize("answer, expected", [
+    ("Notice is sixty days.[#C][#8.1]", "Notice is sixty days.[3]"),
+    ("Notice is sixty days [#c].", "Notice is sixty days."),
+])
+def test_labels_without_a_passage_are_removed(answer, expected):
+    assert labels_to_numbers(answer, 3) == expected
+
+
+def test_year_in_brackets_is_not_a_citation():
+    assert _correct("See the [2024] budget [1].") == "See the [2024] budget[1]."

@@ -11,6 +11,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, upload_rate_limit
 from app.core.redis_client import redis_client
+from app.core.text import storable_text
 from app.models.document import Document
 from app.models.user import User
 from app.schemas.document import DocumentResponse, DocumentListResponse
@@ -27,14 +28,16 @@ MAX_FILENAME_LENGTH = 255
 
 
 async def _discard_failed_upload(db: AsyncSession, document_id: uuid.UUID, collection_name: str) -> None:
-    """Removes the row and any stored chunks. The user may have deleted the document while it was processed."""
+    """Removes any stored chunks and the row. The user may have deleted the document while it was processed."""
     await db.rollback()
-    await db.execute(delete(Document).where(Document.id == document_id))
-    await db.commit()
     try:
         await delete_document_chunks(collection_name, document_id)
     except Exception:
+        # Answers could still cite the stored chunks, so the document stays in the library for the user to delete
         logger.exception("Deleting the chunks of failed upload %s failed", document_id)
+        return
+    await db.execute(delete(Document).where(Document.id == document_id))
+    await db.commit()
 
 
 @router.post("/upload", response_model=DocumentResponse, dependencies=[Depends(upload_rate_limit)])
@@ -46,10 +49,11 @@ async def upload_document(
     """
     Uploads a PDF, extracts text, chunks it, embeds it, and stores it in Qdrant.
     """
-    if not file.filename.lower().endswith(".pdf"):
+    filename = storable_text(file.filename)
+    if not filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
 
-    if len(file.filename) > MAX_FILENAME_LENGTH:
+    if len(filename) > MAX_FILENAME_LENGTH:
         raise HTTPException(status_code=400, detail="The file name is too long.")
 
     if (file.size or 0) > settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024:
@@ -68,14 +72,13 @@ async def upload_document(
     
     db_document = Document(
         user_id=current_user.id,
-        filename=file.filename,
+        filename=filename,
         file_size_bytes=file_size,
         qdrant_collection=collection_name,
         is_processed=False
     )
     db.add(db_document)
     await db.commit()
-    await db.refresh(db_document)
     document_id = db_document.id
 
     try:
@@ -100,7 +103,7 @@ async def upload_document(
             raise HTTPException(status_code=422, detail="The PDF contains too much text. Please upload a shorter one.")
 
         embeddings = await asyncio.to_thread(
-            generate_embeddings, [with_document_title(c, file.filename) for c in chunks]
+            generate_embeddings, [with_document_title(c, filename) for c in chunks]
         )
 
         await upsert_document_chunks(
@@ -122,7 +125,7 @@ async def upload_document(
         await _discard_failed_upload(db, document_id, collection_name)
         if isinstance(e, HTTPException):
             raise
-        logger.exception("Failed to process document %s", file.filename)
+        logger.exception("Failed to process document %s", filename)
         raise HTTPException(status_code=500, detail="Failed to process document.")
 
     await redis_client.invalidate_user_cache(current_user.id.hex)

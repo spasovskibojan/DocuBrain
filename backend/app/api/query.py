@@ -3,6 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -22,6 +23,26 @@ from app.services.rag_pipeline import condense_question, rag_app, reformat_answe
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+async def _save_answer(
+    db: AsyncSession, user: User, request: QueryRequest, answer: str, sources: list[dict], from_cache: bool = False
+) -> QueryResponse:
+    db_query = QueryHistory(
+        user_id=user.id,
+        document_id=request.document_id,
+        question=request.question,
+        answer=answer,
+        source_chunks=sources,
+        from_cache=from_cache,
+    )
+    db.add(db_query)
+    try:
+        await db.commit()
+    except IntegrityError:
+        raise HTTPException(status_code=404, detail="The document was deleted while the answer was written.")
+    return QueryResponse(answer=answer, sources=sources, from_cache=from_cache, query_id=db_query.id)
+
 
 @router.post("/ask", response_model=QueryResponse, dependencies=[Depends(rate_limit)])
 async def ask_question(
@@ -44,22 +65,7 @@ async def ask_question(
 
     sample = None if request.document_id else (await get_sample_answers(db, current_user)).get(request.question)
     if sample:
-        db_query = QueryHistory(
-            user_id=current_user.id,
-            question=request.question,
-            answer=sample["answer"],
-            source_chunks=sample["sources"],
-            from_cache=True
-        )
-        db.add(db_query)
-        await db.commit()
-        await db.refresh(db_query)
-        return QueryResponse(
-            answer=sample["answer"],
-            sources=sample["sources"],
-            from_cache=True,
-            query_id=db_query.id
-        )
+        return await _save_answer(db, current_user, request, sample["answer"], sample["sources"], from_cache=True)
 
     await enforce_ai_quota(current_user)
 
@@ -71,6 +77,8 @@ async def ask_question(
     )
     history_rows = list(reversed(recent.scalars().all()))
     history = [{"question": h.question, "answer": h.answer} for h in history_rows]
+    # Gives the connection back while the slow AI calls run; otherwise 30 waiting questions block every other request
+    await db.commit()
     # One trace per chat turn; the user's chat history is one session
     with trace_request(
         "chat-response", user_key, request.question,
@@ -92,44 +100,13 @@ async def ask_question(
                 [source["document_id"] for source in sources_data],
             )
             trace.set_output(answer)
-            db_query = QueryHistory(
-                user_id=current_user.id,
-                document_id=request.document_id,
-                question=request.question,
-                answer=answer,
-                source_chunks=sources_data
-            )
-            db.add(db_query)
-            await db.commit()
-            await db.refresh(db_query)
-            return QueryResponse(
-                answer=answer,
-                sources=sources_data,
-                from_cache=False,
-                query_id=db_query.id
-            )
+            return await _save_answer(db, current_user, request, answer, sources_data)
 
         cache_key = await redis_client.query_key(question, user_key, document_scope)
         cached = await redis_client.get_cached_query(cache_key)
         if cached:
             trace.set_output(cached["answer"])
-            db_query = QueryHistory(
-                user_id=current_user.id,
-                document_id=request.document_id,
-                question=request.question,
-                answer=cached["answer"],
-                source_chunks=cached["sources"],
-                from_cache=True
-            )
-            db.add(db_query)
-            await db.commit()
-            await db.refresh(db_query)
-            return QueryResponse(
-                answer=cached["answer"],
-                sources=cached["sources"],
-                from_cache=True,
-                query_id=db_query.id
-            )
+            return await _save_answer(db, current_user, request, cached["answer"], cached["sources"], from_cache=True)
 
         initial_state = {
             "question": question,
@@ -168,25 +145,9 @@ async def ask_question(
         for doc in best_chunks
     ]
     
-    db_query = QueryHistory(
-        user_id=current_user.id,
-        document_id=request.document_id,
-        question=request.question,
-        answer=answer,
-        source_chunks=sources_data
-    )
-    db.add(db_query)
-    await db.commit()
-    await db.refresh(db_query)
-
+    response = await _save_answer(db, current_user, request, answer, sources_data)
     await redis_client.set_cached_query(cache_key, {"answer": answer, "sources": sources_data})
-    
-    return QueryResponse(
-        answer=answer,
-        sources=sources_data,
-        from_cache=False,
-        query_id=db_query.id
-    )
+    return response
 
 @router.get("/samples", response_model=list[str])
 async def get_sample_questions(

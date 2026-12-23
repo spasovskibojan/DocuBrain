@@ -122,12 +122,14 @@ export default function Login() {
         )}
         {isStarting && (
           <div className="alert alert-info py-2 small">
-            Starting the server. Free hosting sleeps when idle, so this can take up to a minute.
+            {DEMO_MODE
+              ? 'Starting the server. Free hosting sleeps when idle, so this can take up to a minute.'
+              : 'Waiting for the server to start.'}
           </div>
         )}
         {serverStatus === 'unavailable' && (
           <div className="alert alert-warning py-2 small d-flex justify-content-between align-items-center gap-2">
-            <span>The demo server is currently unavailable.</span>
+            <span>The {DEMO_MODE && 'demo '}server is currently unavailable.</span>
             <button type="button" className="btn btn-sm btn-outline-dark py-0" onClick={retryServer}>
               Retry
             </button>

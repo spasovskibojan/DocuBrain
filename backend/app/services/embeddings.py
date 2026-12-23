@@ -1,7 +1,13 @@
 from typing import List
 
 from app.services.inference_client import remote_embeddings
-from app.services.model_runtime import INFERENCE_BATCH_SIZE, get_embedding_model, model_lock
+from app.services.model_runtime import get_embedding_model, model_lock
+
+
+def _embed_locally(text: str) -> List[float]:
+    # Locked per text, so a question does not wait until a whole document is embedded
+    with model_lock:
+        return next(iter(get_embedding_model().embed([text]))).tolist()
 
 
 def generate_embeddings(texts: List[str]) -> List[List[float]]:
@@ -10,6 +16,4 @@ def generate_embeddings(texts: List[str]) -> List[List[float]]:
     if embeddings is not None:
         return embeddings
 
-    with model_lock:
-        model = get_embedding_model()
-        return [vec.tolist() for vec in model.embed(texts, batch_size=INFERENCE_BATCH_SIZE)]
+    return [_embed_locally(text) for text in texts]

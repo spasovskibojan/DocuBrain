@@ -2,7 +2,7 @@
 # Needs Docker Desktop (for seeding), the GitHub CLI (logged in), Node, and either `hf auth login` (write token)
 # or the Modal CLI (when using -Platform modal). App settings are read from deploy/backend.env.
 #
-#   .\deploy\deploy.ps1                                   # everything
+#   .\deploy\deploy.ps1 -ApiUrl https://<service>.onrender.com   # everything
 #   .\deploy\deploy.ps1 -Platform modal
 #   .\deploy\deploy.ps1 -Only backend
 #   .\deploy\deploy.ps1 -Only seed -SamplesDir C:\path\to\samples
@@ -170,4 +170,5 @@ if ($Only -in @("all", "seed")) { Seed-Demo }
 if ($Only -in @("all", "frontend")) { Deploy-Frontend $repo }
 
 Write-Host "Frontend: https://$($repo.Owner.ToLower()).github.io/$($repo.Name)/" -ForegroundColor Green
-Write-Host "API:      $(Get-ApiUrl)" -ForegroundColor Green
+# Seeding does not need the address of the API, so it may be missing here
+if ($ApiUrl -or $Platform -ne "render") { Write-Host "API:      $(Get-ApiUrl)" -ForegroundColor Green }

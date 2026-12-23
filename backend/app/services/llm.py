@@ -11,8 +11,13 @@ TIMEOUT_SECONDS = 40
 # One retry waits out the per-minute token limit; the daily limit does not clear by retrying
 MAX_RETRIES = 1
 DEFAULT_RETRY_AFTER_SECONDS = 60
+# The models sometimes return an empty message
+ANSWER_ATTEMPTS = 2
 
-LLM_UNAVAILABLE_ERRORS = (groq.RateLimitError, groq.APIConnectionError, groq.InternalServerError)
+HTTP_TOO_LARGE = 413
+
+# NotFoundError: Groq retired the model
+LLM_UNAVAILABLE_ERRORS = (groq.RateLimitError, groq.APIConnectionError, groq.InternalServerError, groq.NotFoundError)
 
 
 def _chat_model(model: str) -> Runnable:
@@ -39,6 +44,20 @@ def answer_llm() -> Runnable:
     return main_model.with_fallbacks([fast_llm()], exceptions_to_handle=LLM_UNAVAILABLE_ERRORS)
 
 
+async def invoke_until_answered(chain: Runnable, inputs, config: dict | None = None) -> str:
+    """Asks again after an empty message, so the user never gets a blank answer."""
+    for _ in range(ANSWER_ATTEMPTS):
+        response = await chain.ainvoke(inputs, config=config)
+        if response.content.strip():
+            return response.content
+    raise ValueError("The model returned an empty answer")
+
+
+def is_too_large(error: Exception) -> bool:
+    """The text needs more tokens than the plan allows in one request, so sending it again does not help."""
+    return isinstance(error, groq.APIStatusError) and error.status_code == HTTP_TOO_LARGE
+
+
 def _retry_after(error: groq.RateLimitError) -> int:
     try:
         return max(1, int(float(error.response.headers["retry-after"])))
@@ -59,5 +78,15 @@ def llm_http_error(error: Exception, fallback_detail: str) -> HTTPException:
         return HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="The AI service is not responding. Please try again in a minute.",
+        )
+    if is_too_large(error):
+        return HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="This text is too long for the free AI plan. Please try a shorter document.",
+        )
+    if isinstance(error, groq.AuthenticationError):
+        return HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The AI service rejected the API key of this server. Check GROQ_API_KEY.",
         )
     return HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=fallback_detail)

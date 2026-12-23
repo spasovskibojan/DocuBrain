@@ -7,13 +7,16 @@ import { errorMessage } from '../services/errors';
 import { pdfProblem, uploadPdf } from '../services/upload';
 
 // Spreadsheet programs run cells that start with these characters as formulas
-const FORMULA_START = /^[=+\-@]/;
+const FORMULA_START = /^\s*[=+\-@]/;
 
 function csvCell(value) {
   const text = String(value || 'N/A');
   const safe = FORMULA_START.test(text) ? `'${text}` : text;
   return `"${safe.replaceAll('"', '""')}"`;
 }
+
+// Without this mark Excel reads the file as ANSI and breaks Cyrillic letters and the euro sign
+const UTF8_BOM = '\uFEFF';
 
 export default function Extractor() {
   const { documents, loading, error: documentsError, reload } = useDocuments();
@@ -83,7 +86,7 @@ export default function Extractor() {
     const row = [results.vendor_name, results.invoice_date, results.total_amount, results.tax_amount];
     const csv = [headers, row].map(cells => cells.map(csvCell).join(',')).join('\n');
 
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const url = URL.createObjectURL(new Blob([UTF8_BOM + csv], { type: 'text/csv;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
     link.download = 'extracted_invoice_data.csv';
@@ -119,6 +122,7 @@ export default function Extractor() {
                     error={documentsError}
                     value={selectedDocId}
                     onChange={selectDocument}
+                    disabled={extracting}
                   />
                 )}
                 
@@ -135,7 +139,7 @@ export default function Extractor() {
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     className="btn btn-link text-decoration-none small p-0 d-flex align-items-center justify-content-end gap-1 ms-auto"
-                    disabled={uploading}
+                    disabled={uploading || extracting}
                   >
                     {uploading ? (
                       <><Loader2 size={14} className="spin" /> Uploading & Processing...</>
@@ -149,7 +153,7 @@ export default function Extractor() {
               <button 
                 type="submit" 
                 className="btn btn-success w-100 py-2 d-flex align-items-center justify-content-center gap-2"
-                disabled={!selectedDocId || extracting}
+                disabled={!selectedDocId || extracting || uploading}
               >
                 {extracting ? (
                   <><div className="spinner-border spinner-border-sm text-light"></div> Reading document...</>

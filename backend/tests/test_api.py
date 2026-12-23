@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from datetime import timedelta
 
@@ -174,3 +175,23 @@ async def test_login_is_rate_limited(client, monkeypatch):
     response = await _login(client, _new_email())
     assert response.status_code == 429
     assert response.headers["Retry-After"] == "30"
+
+
+async def test_email_case_does_not_matter(client):
+    email = _new_email()
+    await _register(client, email.upper())
+
+    assert (await _login(client, email)).status_code == 200
+    assert (await _login(client, email.upper())).status_code == 200
+    assert (await _register(client, email.title())).status_code == 400
+
+
+async def test_same_registration_sent_twice_creates_one_account(client):
+    email = _new_email()
+    responses = await asyncio.gather(*[_register(client, email) for _ in range(5)])
+    assert sorted(r.status_code for r in responses) == [201, 400, 400, 400, 400]
+
+
+async def test_too_long_company_name_is_rejected(client):
+    user = {"email": _new_email(), "password": PASSWORD, "company_name": "x" * 256}
+    assert (await client.post("/api/auth/register", json=user)).status_code == 422

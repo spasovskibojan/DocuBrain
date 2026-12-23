@@ -33,6 +33,8 @@ from app.services.qdrant_service import delete_collection, qdrant_client
 from main import run_migrations
 
 
+SEED_EMAIL_DOMAIN = "seed.docubrain.example"
+
 SAMPLE_QUESTIONS = [
     "How did the monthly fee change between the 2025 and 2026 Summit agreements?",
     "Which of our invoices has the largest total, and how much is it?",
@@ -68,16 +70,18 @@ async def prepare_answers(db, template: User, refresh: bool) -> None:
 
     guest = await create_guest(db)
     guest_collection = collection_for(guest.id)
+    # A guest would get the prepared answer that is being replaced
+    guest.email = f"seed-{guest.id.hex}@{SEED_EMAIL_DOMAIN}"
+    await db.commit()
     try:
         for question in missing:
-            # Guests are served the prepared answer while it exists. It is removed in the transaction that saves the
-            # new one, so a failed request keeps it.
+            response = await ask_question(request=QueryRequest(question=question), current_user=guest, db=db)
+            # Removed only now, so a failed request keeps the old answer
             await db.execute(
                 delete(QueryHistory)
                 .where(QueryHistory.user_id == template.id)
                 .where(QueryHistory.question == question)
             )
-            response = await ask_question(request=QueryRequest(question=question), current_user=guest, db=db)
             # Moving the row also leaves the guest without history, so the next question is not read as a follow-up
             row = await db.get(QueryHistory, response.query_id)
             row.user_id = template.id

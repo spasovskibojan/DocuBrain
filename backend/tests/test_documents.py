@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from types import SimpleNamespace
 
@@ -5,11 +6,15 @@ import groq
 import httpx
 import pytest
 from langchain_core.messages import AIMessage
+from qdrant_client.http.exceptions import UnexpectedResponse
 
 from app.api import documents as documents_api
 from app.api import workflows as workflows_api
+from app.api import query as query_api
 from app.core.config import settings
+from app.core.database import engine
 from app.core.redis_client import redis_client
+from app.services import qdrant_service
 
 pytestmark = pytest.mark.asyncio
 
@@ -344,6 +349,44 @@ async def test_extract_invoice_retries_after_invalid_output(client, fake_vector_
     assert llm.calls == 2
 
 
+async def test_empty_brief_is_an_error_instead_of_a_blank_page(client, fake_vector_store, invoice_chunks, monkeypatch):
+    monkeypatch.setattr(workflows_api, "llm", FakeLLM("", " "))
+    headers = await _auth_headers(client)
+    doc_id = (await _upload(client, headers)).json()["id"]
+
+    response = await client.post(f"/api/workflows/executive-brief?document_id={doc_id}", headers=headers)
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Failed to generate brief."
+
+
+@pytest.mark.parametrize("status_code, is_stored", [(409, True), (500, False)])
+async def test_only_a_collection_created_meanwhile_is_not_an_error(monkeypatch, status_code, is_stored):
+    stored = []
+
+    class FakeQdrant:
+        async def collection_exists(self, name):
+            return False
+
+        async def create_collection(self, **kwargs):
+            raise UnexpectedResponse(status_code, "failed", b"", httpx.Headers())
+
+        async def create_payload_index(self, **kwargs):
+            pass
+
+        async def upsert(self, collection_name, points):
+            stored.extend(points)
+
+    monkeypatch.setattr(qdrant_service, "qdrant_client", FakeQdrant())
+    upload = qdrant_service.upsert_document_chunks("user_docs", uuid.uuid4(), ["text"], [[0.0] * 384])
+    if is_stored:
+        await upload
+    else:
+        with pytest.raises(UnexpectedResponse):
+            await upload
+    assert bool(stored) == is_stored
+
+
 async def test_extract_invoice_gives_up_after_repeated_invalid_output(client, fake_vector_store, invoice_chunks, monkeypatch):
     llm = FakeLLM("not json", "still not json")
 
@@ -351,3 +394,96 @@ async def test_extract_invoice_gives_up_after_repeated_invalid_output(client, fa
 
     assert response.status_code == 502
     assert llm.calls == 2
+
+
+async def test_missing_payload_indexes_are_added_to_an_existing_collection(monkeypatch):
+    indexed = []
+
+    class FakeQdrant:
+        async def collection_exists(self, name):
+            return True
+
+        async def create_payload_index(self, field_name, **kwargs):
+            indexed.append(field_name)
+
+    monkeypatch.setattr(qdrant_service, "qdrant_client", FakeQdrant())
+    await qdrant_service.ensure_collection_exists("user_docs")
+    assert indexed == ["document_id", "chunk_index"]
+
+
+async def test_brief_of_a_long_document_says_that_only_a_part_was_read(
+    client, fake_vector_store, invoice_chunks, monkeypatch
+):
+    headers = await _auth_headers(client)
+    doc_id = (await _upload(client, headers)).json()["id"]
+
+    async def is_partial(chunk_limit: int) -> bool:
+        monkeypatch.setattr(workflows_api, "BRIEF_CHUNKS", chunk_limit)
+        monkeypatch.setattr(workflows_api, "llm", FakeLLM("- one"))
+        response = await client.post(f"/api/workflows/executive-brief?document_id={doc_id}", headers=headers)
+        return response.json()["is_partial"]
+
+    assert await is_partial(16) is False
+    assert await is_partial(0) is True
+
+
+async def test_too_large_invoice_is_not_sent_again(client, fake_vector_store, invoice_chunks, monkeypatch):
+    class TooLarge(FakeLLM):
+        async def ainvoke(self, messages, config=None):
+            self.calls += 1
+            request = httpx.Request("POST", "http://groq")
+            raise groq.APIStatusError("too large", response=httpx.Response(413, request=request), body=None)
+
+    llm = TooLarge()
+    response = await _extract(client, fake_vector_store, monkeypatch, llm)
+    assert response.status_code == 413
+    assert llm.calls == 1
+
+
+async def test_document_deleted_while_its_answer_is_written(client, fake_vector_store, monkeypatch):
+    headers = await _auth_headers(client)
+    doc_id = (await _upload(client, headers)).json()["id"]
+
+    class DeletesTheDocument:
+        async def ainvoke(self, state, config=None):
+            await client.delete(f"/api/documents/{doc_id}", headers=headers)
+            return {"answer": "It is 100.", "reranked_docs": []}
+
+    monkeypatch.setattr(query_api, "rag_app", DeletesTheDocument())
+    response = await client.post("/api/query/ask", json={"question": "Total?", "document_id": doc_id}, headers=headers)
+    assert response.status_code == 404
+
+
+async def test_waiting_questions_do_not_hold_database_connections(client, monkeypatch):
+    headers = await _auth_headers(client)
+    connections_in_use = []
+
+    class SlowPipeline:
+        async def ainvoke(self, state, config=None):
+            await asyncio.sleep(0.2)
+            connections_in_use.append(engine.pool.checkedout())
+            return {"answer": "It is 100.", "reranked_docs": []}
+
+    monkeypatch.setattr(query_api, "rag_app", SlowPipeline())
+    responses = await asyncio.gather(*[
+        client.post("/api/query/ask", json={"question": f"Total {i}?"}, headers=headers) for i in range(5)
+    ])
+    assert [r.status_code for r in responses] == [200] * 5
+    assert connections_in_use[0] == 0
+
+
+async def test_failed_upload_stays_deletable_while_its_chunks_cannot_be_removed(client, fake_vector_store, monkeypatch):
+    async def unavailable(*args, **kwargs):
+        raise ConnectionError("Qdrant is down")
+
+    working_delete = documents_api.delete_document_chunks
+    monkeypatch.setattr(documents_api, "upsert_document_chunks", unavailable)
+    monkeypatch.setattr(documents_api, "delete_document_chunks", unavailable)
+    headers = await _auth_headers(client)
+    assert (await _upload(client, headers)).status_code == 500
+
+    [document] = (await client.get("/api/documents/", headers=headers)).json()["documents"]
+    assert document["is_processed"] is False
+
+    monkeypatch.setattr(documents_api, "delete_document_chunks", working_delete)
+    assert (await client.delete(f"/api/documents/{document['id']}", headers=headers)).status_code == 204

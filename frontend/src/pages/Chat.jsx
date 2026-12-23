@@ -3,6 +3,7 @@ import { Send, Bot, Trash2 } from 'lucide-react';
 import ChatMessage from '../components/ChatMessage';
 import useDocuments from '../hooks/useDocuments';
 import api from '../services/api';
+import { askQuestion, getPendingQuestion } from '../services/chat';
 import { errorMessage } from '../services/errors';
 
 const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
@@ -20,27 +21,57 @@ export default function Chat() {
   const [messages, setMessages] = useState([GREETING]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState('');
   const { documents, error: documentsError } = useDocuments();
   const [sampleQuestions, setSampleQuestions] = useState(null);
   const [isSlow, setIsSlow] = useState(false);
   const [selectedDocId, setSelectedDocId] = useState('');
   const endOfMessagesRef = useRef(null);
+  const busy = loading || historyLoading;
 
   useEffect(() => {
-    api.get('/query/history')
-      .then(res => setMessages([
+    let cancelled = false;
+
+    const loadHistory = async () => {
+      const pending = getPendingQuestion();
+      let history = [];
+      try {
+        const res = await api.get('/query/history');
+        history = res.data || [];
+      } catch (err) {
+        if (!cancelled) setHistoryError(errorMessage(err, 'Failed to load your chat history.'));
+      }
+      if (cancelled) return;
+
+      setMessages([
         GREETING,
-        ...(res.data || []).flatMap(item => [
+        ...history.flatMap(item => [
           { role: 'user', content: item.question, sources: null },
           { role: 'ai', content: item.answer, sources: item.source_chunks },
         ]),
-      ]))
-      .catch(err => console.error('Failed to load chat history', err));
+      ]);
+      setHistoryLoading(false);
+
+      const isAnswered = history.at(-1)?.question === pending?.question;
+      if (!pending || isAnswered) return;
+      setMessages(prev => [...prev, { role: 'user', content: pending.question, sources: null }]);
+      setLoading(true);
+      const reply = await pending.reply;
+      if (cancelled) return;
+      setMessages(prev => [...prev, reply]);
+      setLoading(false);
+    };
+
+    loadHistory();
     if (DEMO_MODE) {
       api.get('/query/samples')
         .then(res => setSampleQuestions(res.data || []))
         .catch(err => console.error('Failed to load sample questions', err));
     }
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const handleClearChat = async () => {
@@ -49,8 +80,9 @@ export default function Chat() {
     try {
       await api.delete('/query/history');
       setMessages([GREETING]);
+      setHistoryError('');
     } catch (err) {
-      console.error('Failed to clear chat history', err);
+      setHistoryError(errorMessage(err, 'Failed to clear your chat history.'));
     }
   };
 
@@ -60,7 +92,7 @@ export default function Chat() {
 
   const handleSend = (e) => {
     e.preventDefault();
-    if (!input.trim()) return;
+    if (!input.trim() || busy) return;
 
     setInput('');
     sendMessage(input, selectedDocId || null);
@@ -71,27 +103,12 @@ export default function Chat() {
     setLoading(true);
     const slowTimer = setTimeout(() => setIsSlow(DEMO_MODE), SLOW_ANSWER_MS);
 
-    try {
-      const response = await api.post('/query/ask', {
-        question: userMessage,
-        document_id: documentId
-      });
-
-      setMessages(prev => [
-        ...prev, 
-        { 
-          role: 'ai', 
-          content: response.data.answer, 
-          sources: response.data.sources 
-        }
-      ]);
-    } catch (err) {
-      setMessages(prev => [...prev, { role: 'ai', content: errorMessage(err, 'Sorry, I encountered an error answering that.'), sources: null }]);
-    } finally {
-      clearTimeout(slowTimer);
-      setIsSlow(false);
-      setLoading(false);
-    }
+    const reply = await askQuestion(userMessage, documentId);
+    setMessages(prev => [...prev, reply]);
+    if (reply.failed) setInput(current => current || userMessage);
+    clearTimeout(slowTimer);
+    setIsSlow(false);
+    setLoading(false);
   };
 
   return (
@@ -116,6 +133,7 @@ export default function Chat() {
               onClick={handleClearChat}
               className="btn btn-sm btn-outline-danger d-flex align-items-center gap-1"
               title="Clear Chat History"
+              disabled={busy}
             >
               <Trash2 size={14} /> Clear
             </button>
@@ -139,7 +157,7 @@ export default function Chat() {
         </div>
 
         <div className="p-3 border-top" style={{backgroundColor: '#f1f5f9', borderColor: 'var(--border-color)'}}>
-          {documentsError && <div className="alert alert-danger py-2 small">{documentsError}</div>}
+          {(historyError || documentsError) && <div className="alert alert-danger py-2 small">{historyError || documentsError}</div>}
           {sampleQuestions?.length === 0 && (
             <p className="text-secondary small mb-2">
               The sample questions are hidden because you added or removed a document.
@@ -153,7 +171,7 @@ export default function Chat() {
                   type="button"
                   className="btn btn-sm btn-outline-primary rounded-pill text-start"
                   onClick={() => sendMessage(question, null)}
-                  disabled={loading}
+                  disabled={busy}
                 >
                   {question}
                 </button>
@@ -169,7 +187,6 @@ export default function Chat() {
               maxLength={MAX_QUESTION_LENGTH}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              disabled={loading}
               style={{backgroundColor: '#ffffff', color: 'var(--text-primary)', border: '1px solid var(--border-color)'}}
             />
             <button 
@@ -177,7 +194,7 @@ export default function Chat() {
               aria-label="Send question"
               className="btn btn-primary rounded-circle d-flex align-items-center justify-content-center flex-shrink-0 p-0"
               style={{width: '46px', height: '46px'}}
-              disabled={!input.trim() || loading}
+              disabled={!input.trim() || busy}
             >
               <Send size={18} />
             </button>

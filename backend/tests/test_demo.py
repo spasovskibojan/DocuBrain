@@ -197,3 +197,21 @@ async def test_daily_ai_limit_blocks_requests_over_the_cap(client, template, fak
     )
     assert response.status_code == 429
     assert "quota" in response.json()["detail"]
+
+
+async def test_changed_file_with_a_sample_name_gets_no_prepared_answer(client, template, fake_qdrant):
+    await _add_sample_answer(template)
+    guest = (await _start_demo(client)).json()
+    headers = {"Authorization": f"Bearer {guest['access_token']}"}
+    assert (await client.get("/api/query/samples", headers=headers)).json() == [SAMPLE_QUESTION]
+
+    async with AsyncSessionLocal() as db:
+        await db.execute(
+            update(Document)
+            .where(Document.user_id == uuid.UUID(guest["user"]["id"]))
+            .where(Document.filename == SAMPLE_FILES[0])
+            .values(file_size_bytes=12345)
+        )
+        await db.commit()
+
+    assert (await client.get("/api/query/samples", headers=headers)).json() == []

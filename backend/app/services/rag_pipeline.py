@@ -9,16 +9,13 @@ from langgraph.graph import StateGraph, END
 from app.core.config import settings
 from app.services.citations import PASSAGE_LABELS, correct_citations, labels_to_numbers
 from app.services.embeddings import generate_embeddings
-from app.services.llm import answer_llm, fast_llm
+from app.services.llm import answer_llm, fast_llm, invoke_until_answered
 from qdrant_client.http import models
 
 from app.services.qdrant_service import DENSE_VECTOR, SPARSE_VECTOR, bm25, qdrant_client
 from app.services.reranker import rerank_documents
 
 logger = logging.getLogger(__name__)
-
-# The models sometimes return an empty message
-ANSWER_ATTEMPTS = 2
 
 
 class GraphState(TypedDict):
@@ -112,13 +109,14 @@ async def condense_question(question: str, history: List[dict], config: dict | N
         response = await (prompt | fast_llm()).with_config(run_name="condense-question").ainvoke({"conversation": conversation, "question": question}, config=config)
         content = response.content.strip().removeprefix("```json").removeprefix("```").removesuffix("```")
         data = json.loads(content)
+        if data.get("type") == "reformat":
+            return question, True
+        rewritten = data.get("question")
+        is_usable = isinstance(rewritten, str) and rewritten.strip()
+        return (rewritten if is_usable else question), False
     except Exception:
         logger.exception("Reading the question as a follow-up failed, using it as written")
         return question, False
-
-    if data.get("type") == "reformat":
-        return question, True
-    return data.get("question") or question, False
 
 
 async def reformat_answer(previous_answer: str, request: str, config: dict | None = None) -> str:
@@ -129,8 +127,8 @@ async def reformat_answer(previous_answer: str, request: str, config: dict | Non
         "User request: {request}"
     )
 
-    response = await (prompt | fast_llm()).with_config(run_name="reformat-answer").ainvoke({"previous_answer": previous_answer, "request": request}, config=config)
-    return response.content
+    chain = (prompt | fast_llm()).with_config(run_name="reformat-answer")
+    return await invoke_until_answered(chain, {"previous_answer": previous_answer, "request": request}, config)
 
 
 async def generate_node(state: GraphState):
@@ -171,15 +169,10 @@ async def generate_node(state: GraphState):
     )
     
     chain = (prompt | answer_llm()).with_config(run_name="generate-answer")
-    for _ in range(ANSWER_ATTEMPTS):
-        response = await chain.ainvoke({"context": context_text, "question": question})
-        if response.content.strip():
-            break
-    else:
-        raise ValueError("The model returned an empty answer")
-    
+    response = await invoke_until_answered(chain, {"context": context_text, "question": question})
+
     answer = correct_citations(
-        labels_to_numbers(response.content, len(ordered_docs)),
+        labels_to_numbers(response, len(ordered_docs)),
         question,
         [doc["payload"]["text"] for doc in ordered_docs],
         [str(doc["payload"]["document_id"]) for doc in ordered_docs],

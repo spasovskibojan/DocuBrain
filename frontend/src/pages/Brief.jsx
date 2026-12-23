@@ -11,7 +11,14 @@ export default function Brief() {
   const [selectedDocId, setSelectedDocId] = useState('');
   const [generating, setGenerating] = useState(false);
   const [result, setResult] = useState(null);
+  const [isPartial, setIsPartial] = useState(false);
   const [error, setError] = useState('');
+
+  const selectDocument = (id) => {
+    setSelectedDocId(id);
+    setResult(null);
+    setError('');
+  };
 
   const handleGenerate = async (e) => {
     e.preventDefault();
@@ -23,6 +30,7 @@ export default function Brief() {
     try {
       const res = await api.post(`/workflows/executive-brief?document_id=${selectedDocId}`);
       setResult(res.data.brief);
+      setIsPartial(res.data.is_partial);
     } catch (err) {
       setError(errorMessage(err, 'Failed to generate brief.'));
     } finally {
@@ -47,7 +55,8 @@ export default function Brief() {
                 loading={loading}
                 error={documentsError}
                 value={selectedDocId}
-                onChange={setSelectedDocId}
+                onChange={selectDocument}
+                disabled={generating}
               />
               <button className="btn btn-primary w-100" disabled={!selectedDocId || generating}>
                 {generating ? 'Analyzing...' : 'Generate Brief'}
@@ -59,6 +68,9 @@ export default function Brief() {
         <div className="col-md-8">
           <div className="glass-card p-4 h-100">
             <h5 className="fw-bold mb-3">AI Summary</h5>
+            {result && isPartial && (
+              <div className="alert alert-warning py-2 small">Only part of the document was read, so some facts may be missing.</div>
+            )}
             <div className="bg-light rounded p-3" style={{minHeight: '200px'}}>
               {result ? <Markdown>{result}</Markdown> : (generating ? 'Reading document...' : 'Waiting for document...')}
             </div>

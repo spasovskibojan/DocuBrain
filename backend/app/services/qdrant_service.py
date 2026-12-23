@@ -1,25 +1,34 @@
+import asyncio
 import uuid
 from typing import List
 
+import httpx
 from qdrant_client import AsyncQdrantClient
 from qdrant_client.http import models
+from qdrant_client.http.exceptions import UnexpectedResponse
 
 from app.core.config import settings
 from app.services.pdf_parser import with_document_title
 
 REQUEST_TIMEOUT_SECONDS = 20
+HTTP_CONFLICT = 409
+# Qdrant closes idle connections after about 5 seconds; reusing one at that moment fails the request
+CONNECTION_LIMITS = httpx.Limits(max_connections=100, keepalive_expiry=2)
 
 # cloud_inference lets the Qdrant server compute the BM25 vectors from text
 if settings.QDRANT_URL:
-    qdrant_client = AsyncQdrantClient(url=settings.QDRANT_URL, api_key=settings.QDRANT_API_KEY, cloud_inference=True, timeout=REQUEST_TIMEOUT_SECONDS)
+    qdrant_client = AsyncQdrantClient(url=settings.QDRANT_URL, api_key=settings.QDRANT_API_KEY, cloud_inference=True, timeout=REQUEST_TIMEOUT_SECONDS, limits=CONNECTION_LIMITS)
 else:
-    qdrant_client = AsyncQdrantClient(host=settings.QDRANT_HOST, port=settings.QDRANT_PORT, cloud_inference=True, timeout=REQUEST_TIMEOUT_SECONDS)
+    qdrant_client = AsyncQdrantClient(host=settings.QDRANT_HOST, port=settings.QDRANT_PORT, cloud_inference=True, timeout=REQUEST_TIMEOUT_SECONDS, limits=CONNECTION_LIMITS)
 
 # Output size of all-MiniLM-L6-v2
 VECTOR_SIZE = 384
 DENSE_VECTOR = "dense"
 SPARSE_VECTOR = "bm25"
 BM25_MODEL = "qdrant/bm25"
+
+# A collection reports that it exists before it can store points, so parallel first uploads take turns
+_collection_lock = asyncio.Lock()
 
 
 def bm25(text: str) -> models.Document:
@@ -28,17 +37,24 @@ def bm25(text: str) -> models.Document:
 
 async def ensure_collection_exists(collection_name: str) -> None:
     """Creates a Qdrant collection for a specific user if it doesn't already exist."""
-    exists = await qdrant_client.collection_exists(collection_name)
-    if not exists:
-        await qdrant_client.create_collection(
-            collection_name=collection_name,
-            vectors_config={
-                DENSE_VECTOR: models.VectorParams(size=VECTOR_SIZE, distance=models.Distance.COSINE)
-            },
-            sparse_vectors_config={
-                SPARSE_VECTOR: models.SparseVectorParams(modifier=models.Modifier.IDF)
-            },
-        )
+    async with _collection_lock:
+        exists = await qdrant_client.collection_exists(collection_name)
+        if not exists:
+            try:
+                await qdrant_client.create_collection(
+                    collection_name=collection_name,
+                    vectors_config={
+                        DENSE_VECTOR: models.VectorParams(size=VECTOR_SIZE, distance=models.Distance.COSINE)
+                    },
+                    sparse_vectors_config={
+                        SPARSE_VECTOR: models.SparseVectorParams(modifier=models.Modifier.IDF)
+                    },
+                )
+            except UnexpectedResponse as e:
+                # Another replica created it in the meantime
+                if e.status_code != HTTP_CONFLICT:
+                    raise
+        # Also for an existing collection: creating the indexes may have failed the first time
         await ensure_payload_indexes(collection_name)
 
 

@@ -56,6 +56,7 @@ export default function Register() {
               className="form-control" 
               value={companyName}
               onChange={(e) => setCompanyName(e.target.value)}
+              maxLength={255}
             />
           </div>
           <div className="mb-3">
@@ -78,7 +79,7 @@ export default function Register() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required 
-              minLength={6}
+              minLength={8}
             />
           </div>
           <button type="submit" className="btn btn-primary w-100 py-2 mb-3" disabled={loading}>

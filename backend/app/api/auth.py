@@ -1,8 +1,10 @@
+import asyncio
 from datetime import timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -14,6 +16,12 @@ from app.schemas.user import LoginRequest, TokenResponse, UserCreate, UserRespon
 from app.services.demo import DemoUnavailableError, create_guest
 
 router = APIRouter()
+
+
+async def _find_user(db: AsyncSession, email: str) -> User | None:
+    # Accounts made before emails were saved in lower case can still log in
+    result = await db.execute(select(User).where(func.lower(User.email) == email).order_by(User.created_at))
+    return result.scalars().first()
 
 
 @router.post(
@@ -32,20 +40,24 @@ async def register_user(
             detail="Registration is disabled on this server. Use the demo instead.",
         )
 
-    result = await db.execute(select(User).where(User.email == user_in.email))
-    if result.scalar_one_or_none():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="User with this email already exists",
-        )
+    already_exists = HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="User with this email already exists",
+    )
+    if await _find_user(db, user_in.email):
+        raise already_exists
 
     new_user = User(
         email=user_in.email,
-        hashed_password=hash_password(user_in.password),
+        hashed_password=await asyncio.to_thread(hash_password, user_in.password),
         company_name=user_in.company_name,
     )
     db.add(new_user)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        # The same form was sent twice at the same time
+        raise already_exists
     await db.refresh(new_user)
 
     return new_user
@@ -56,10 +68,10 @@ async def login(
     login_data: LoginRequest, db: Annotated[AsyncSession, Depends(get_db)]
 ):
     """Authenticate user and return a JWT token."""
-    result = await db.execute(select(User).where(User.email == login_data.email))
-    user = result.scalar_one_or_none()
+    user = await _find_user(db, login_data.email)
 
-    if not user or not verify_password(login_data.password, user.hashed_password):
+    # Checking a password takes about 0.2 s of CPU, which would stop all other requests
+    if not user or not await asyncio.to_thread(verify_password, login_data.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
