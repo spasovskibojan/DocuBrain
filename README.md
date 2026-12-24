@@ -34,7 +34,7 @@
 
 **Workflows**
 - **Invoice extractor** returns vendor, date, total and tax as JSON validated against a Pydantic schema. Invalid output is sent back to the model with the validation error for one retry.
-- **Compare documents** lists what changed between two documents, such as two versions of a contract, referring to each by its file name.
+- **Contract diff** compares two versions of a contract clause by clause and shows the old and new text side by side with page numbers. The AI explains each change: what it means, who it favors and how big the impact is.
 - **Executive brief** produces a three-point summary of a document.
 
 **Platform**
@@ -123,10 +123,10 @@ flowchart LR
     PV -->|no, first try| FB[send validation error back] --> INV
     PV -->|no, second try| E([502])
     W -->|brief| BR[LLM summary] --> B([3-point brief])
-    W -->|compare| CMP[LLM diff of two documents] --> DF([list of changes])
+    W -->|compare| CL[split into clauses<br/>and match them] --> CD[word diff in code] --> EX[LLM explains<br/>the changes] --> DF([list of changes])
 ```
 
-Workflows skip retrieval: they read the document's chunks directly by index. Invoices use the first and last chunks (vendor at the top, totals at the bottom); briefs and comparisons sample chunks evenly across the document.
+Workflows skip retrieval: they read the document's chunks directly by index. Invoices use the first and last chunks (vendor at the top, totals at the bottom); briefs sample chunks evenly across the document; comparisons read the whole document.
 
 ### Engineering notes
 
@@ -134,6 +134,7 @@ Workflows skip retrieval: they read the document's chunks directly by index. Inv
 - **Self-correcting retrieval.** When the best reranked chunk scores below a threshold, the graph rewrites the query once and searches again before generating.
 - **Prompt context grouped by document.** Retrieved passages are grouped per document under its file name and put back in reading order, so the model does not mix facts between two similar contracts.
 - **Checked citations.** Contracts are full of clause numbers, and with numbered passages the model cited passage 6 for a fact in clause 6.2. Passages are now labelled with letters, and after the answer is written each citation is compared with the passages of the same document: if another one supports the claim clearly better, the citation moves there. This needs no extra LLM call.
+- **Contract changes are found by code, not by the LLM.** Both versions are split into clauses, which are matched by meaning (embeddings) and shared words, so a clause that moved from 6.2 to 7.2 is still compared with the right one. The LLM only explains the differences. If it is out of quota, the changes are still listed, and an explanation with a number that is not in the clause is dropped.
 - **Cache invalidation by version.** Cache keys include a per-user version number. Uploading or deleting a document increments it, which makes all old answers unreachable without scanning keys.
 - **Redis fails open.** If Redis is unavailable, cache and rate limiting are skipped and requests still succeed; the readiness probe checks only Postgres and Qdrant.
 - **Safe migrations with replicas.** Alembic runs on startup under a Postgres advisory lock, so two backend replicas starting together do not migrate at the same time.
@@ -199,7 +200,7 @@ To run the whole stack on a local Kubernetes cluster instead, see [docs/deployme
 docker compose exec backend pytest tests/ -v
 ```
 
-112 tests run against a real PostgreSQL database, with Qdrant and the LLM replaced by fakes, so the suite needs no API keys. They cover auth and rate limiting, upload validation, isolation between users, RAG routing and hybrid search, citation checks, quota handling, hostile PDFs, and the retry logic of the invoice extractor. GitHub Actions runs them with the frontend lint and build on every pull request and every push to `main` or `deploy-render`, then builds and pushes the Docker images on `main`.
+128 tests run against a real PostgreSQL database, with Qdrant and the LLM replaced by fakes, so the suite needs no API keys. They cover auth and rate limiting, upload validation, isolation between users, RAG routing and hybrid search, citation checks, contract comparison, quota handling, hostile PDFs, and the retry logic of the invoice extractor. GitHub Actions runs them with the frontend lint and build on every pull request and every push to `main` or `deploy-render`, then builds and pushes the Docker images on `main`.
 
 ---
 
@@ -246,7 +247,20 @@ What the eval caught:
 
 Answer accuracy is below 1.0 for 7 answers. Six are correct but leave out an extra detail of the reference, such as the 10.1% tax rate next to the tax amount; the seventh adds a difference ($250) that the reference does not state. One cross-document question could not be judged for faithfulness because its prompt exceeds the free-tier request size.
 
-Limitations of this eval:
+### Contract comparison
+
+`diff_eval.py` makes random known edits in a sample contract (changed numbers and words, reworded, removed and added clauses), lays both versions out differently and compares them. It needs no LLM.
+
+| Clause numbering | Edits | Found | False alarms |
+|---|---|---|---|
+| 1.1 | 480 | 480 | 0 |
+| Article 1, 1.1 | 480 | 480 | 0 |
+| No numbers | 480 | 480 | 0 |
+
+This measures finding the changes, not the quality of the AI explanations. The matching thresholds were tuned on the same contract, so expect lower numbers on contracts with an unusual layout.
+
+### Limitations of the evals
+
 
 - 30 answerable questions over 31 chunks is a small set, so one question moves a score by about 3 points.
 - The title fix was designed after seeing the failing questions and measured on the same questions, so the gain is likely smaller on new data.
@@ -259,6 +273,9 @@ Limitations of this eval:
 docker compose cp eval backend:/tmp/eval
 docker compose cp samples backend:/tmp/samples
 docker compose exec backend python /tmp/eval/retrieval_eval.py /tmp/samples
+
+# Contract comparison, inside the backend container
+docker compose exec backend python /tmp/eval/diff_eval.py
 
 # End-to-end, against the running API (separate environment, see eval/requirements.txt)
 python -m venv eval/.venv && eval/.venv/Scripts/pip install -r eval/requirements.txt
@@ -276,14 +293,14 @@ GROQ_API_KEY=... eval/.venv/Scripts/python eval/run_eval.py --docs samples --lab
 │   │   ├── core/         # config, database, security, Redis client, tracing
 │   │   ├── models/       # SQLAlchemy models
 │   │   ├── schemas/      # Pydantic schemas
-│   │   └── services/     # RAG pipeline, embeddings, reranker, Qdrant, PDF parsing
+│   │   └── services/     # RAG pipeline, contract diff, embeddings, reranker, Qdrant, PDF parsing
 │   ├── alembic/          # database migrations
 │   └── tests/
 ├── frontend/src/
 │   ├── pages/
 │   ├── components/
 │   └── services/         # Axios client with JWT interceptor
-├── eval/                 # golden set, retrieval and end-to-end evaluation
+├── eval/                 # golden set, retrieval, end-to-end and contract diff evaluation
 ├── inference/            # model service of the public demo
 ├── deploy/               # public demo setup
 ├── k8s/                  # Kubernetes manifests and start/stop scripts
@@ -295,6 +312,6 @@ GROQ_API_KEY=... eval/.venv/Scripts/python eval/run_eval.py --docs samples --lab
 ## Limitations
 
 - Only text-based PDFs are supported; scanned documents are rejected because there is no OCR step, and values typed into fillable form fields are not read.
-- To stay within the Groq free-tier limit of 8,000 tokens per minute, workflows on long documents read a sample of chunks instead of the full text. Typical invoices are short enough to be read in full; summaries and comparisons of longer documents can miss content, and the page says so when only a part was read.
+- To stay within the Groq free-tier limit of 8,000 tokens per minute, invoice extraction and briefs read a sample of chunks from long documents instead of the full text. Typical invoices are short enough to be read in full; summaries of longer documents can miss content, and the page says so when only a part was read. Contract diff lists every change it finds, but in a comparison with many changes some are shown without an AI explanation.
 - The citation check compares words and numbers, not meaning, and it never moves a citation to another document.
 - CORS is open to all origins by default; the public demo restricts it to the frontend domain with `CORS_ORIGINS`.

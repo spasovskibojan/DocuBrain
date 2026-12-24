@@ -194,6 +194,24 @@ body {
   margin-bottom: 1rem;
 }
 
+.clause-text {
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.clause-text mark {
+  padding: 0 2px;
+  border-radius: 3px;
+}
+
+.text-removed {
+  background: #fee2e2;
+}
+
+.text-added {
+  background: #dcfce7;
+}
+
 .upload-area {
   width: 100%;
   background-color: #f1f5f9;

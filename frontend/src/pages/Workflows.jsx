@@ -22,7 +22,7 @@ export default function Workflows() {
     {
       id: 'compare',
       title: 'Contract Diff',
-      description: 'Compare two short documents, such as contract versions, and list their differences.',
+      description: 'Compare two versions of a contract. Every change is found in code and explained by AI.',
       icon: <Scale size={32} className="text-warning" />,
       link: '/workflows/diff',
       status: 'Active'

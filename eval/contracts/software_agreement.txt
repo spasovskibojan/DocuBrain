@@ -1,0 +1,62 @@
+Software Subscription Agreement
+This Software Subscription Agreement is made on March 3, 2025 between Harbor Analytics Inc., a Delaware corporation (the "Vendor"), and Bluefield Libraries Ltd., an Ohio company (the "Customer").
+# Definitions
+Authorized Users means employees and contractors of the Customer who are allowed to use the Service.
+Customer Data means all records, files and messages that the Customer enters into the Service.
+Service means the hosted software described in the Order Form, including its updates.
+# Subscription
+The Vendor grants the Customer a non-exclusive, non-transferable right to use the Service for 250 Authorized Users.
+The Customer may add Authorized Users at any time at the price stated in the Order Form.
+The Customer may not resell the Service or let a third party use it.
+The Customer is responsible for all activity under the accounts of its Authorized Users.
+# Fees
+The annual subscription fee is $48,600.00 and is payable in advance.
+Invoices are due within 30 days of the invoice date.
+Overdue amounts carry interest of 1.5% per month.
+All fees exclude sales tax, which the Customer pays separately.
+The Vendor may raise the fee at renewal by at most 4% and must announce it 90 days earlier.
+# Term
+The first subscription term is 24 months and starts on April 1, 2025.
+After the first term, this Agreement renews for periods of 12 months unless one party gives notice 60 days before the end.
+Either party may end this Agreement if the other party does not repair a material breach within 30 days.
+The Customer may end this Agreement for convenience by paying 50% of the remaining fees.
+# Support
+The Vendor answers support requests by email from 8:00 to 18:00 on business days.
+Critical errors receive a first response within 2 hours.
+Planned maintenance happens on Sundays and is announced 5 days in advance.
+The Vendor will name a contact person for the Customer.
+# Availability
+The Vendor guarantees availability of 99.8% in every calendar month.
+If availability is lower than guaranteed, the Customer receives a credit of 10% of the monthly fee.
+Credits are the only remedy for reduced availability.
+# Data
+The Customer keeps all rights to the Customer Data.
+The Vendor processes personal data only on written instructions of the Customer.
+Customer Data is stored in data centers in Germany and Ireland.
+The Vendor makes a backup every 24 hours and keeps it for 35 days.
+The Vendor reports a security incident to the Customer within 48 hours of discovering it.
+After the Agreement ends, the Customer can export its data for 30 days, and then the Vendor deletes it.
+# Security
+The Vendor encrypts Customer Data in transit and at rest.
+An independent auditor tests the security controls of the Vendor once a year.
+Access of Vendor staff to Customer Data is logged and reviewed every quarter.
+# Confidentiality
+Each party keeps the confidential information of the other party secret and uses it only for this Agreement.
+The duty of confidentiality lasts 5 years after the end of this Agreement.
+Information that is public or was lawfully received from others is not confidential.
+# Intellectual Property
+The Vendor owns the Service, its documentation and all improvements to it.
+The Vendor may use suggestions of the Customer without paying for them.
+If a third party claims that the Service infringes its rights, the Vendor defends the Customer at its own cost.
+# Liability
+The total liability of each party is limited to $100,000.00 per contract year.
+Neither party is liable for lost profits or for indirect damage.
+These limits do not apply to intentional misconduct or to a breach of confidentiality.
+The Vendor carries professional liability insurance of at least $2,000,000.00.
+# General Terms
+This Agreement is governed by the laws of the State of New York.
+Disputes are decided by the courts of New York County.
+The Vendor may not transfer this Agreement without the written consent of the Customer.
+Changes to this Agreement are valid only in writing and signed by both parties.
+If one provision is invalid, the other provisions stay in force.
+Neither party is responsible for delays caused by events outside its reasonable control.

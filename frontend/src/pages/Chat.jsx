@@ -7,7 +7,6 @@ import { askQuestion, getPendingQuestion } from '../services/chat';
 import { errorMessage } from '../services/errors';
 
 const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
-const SLOW_ANSWER_MS = 5000;
 const MAX_QUESTION_LENGTH = 2000;
 const GREETING = {
   role: 'ai',
@@ -25,7 +24,6 @@ export default function Chat() {
   const [historyError, setHistoryError] = useState('');
   const { documents, error: documentsError } = useDocuments();
   const [sampleQuestions, setSampleQuestions] = useState(null);
-  const [isSlow, setIsSlow] = useState(false);
   const [selectedDocId, setSelectedDocId] = useState('');
   const endOfMessagesRef = useRef(null);
   const busy = loading || historyLoading;
@@ -101,13 +99,10 @@ export default function Chat() {
   const sendMessage = async (userMessage, documentId) => {
     setMessages(prev => [...prev, { role: 'user', content: userMessage, sources: null }]);
     setLoading(true);
-    const slowTimer = setTimeout(() => setIsSlow(DEMO_MODE), SLOW_ANSWER_MS);
 
     const reply = await askQuestion(userMessage, documentId);
     setMessages(prev => [...prev, reply]);
     if (reply.failed) setInput(current => current || userMessage);
-    clearTimeout(slowTimer);
-    setIsSlow(false);
     setLoading(false);
   };
 
@@ -149,7 +144,6 @@ export default function Chat() {
                 <div className="spinner-grow spinner-grow-sm me-1" role="status"></div>
                 <div className="spinner-grow spinner-grow-sm me-1" role="status"></div>
                 <div className="spinner-grow spinner-grow-sm" role="status"></div>
-                {isSlow && <div className="small mt-2">This demo runs on a small free server, so a new question can take up to a minute.</div>}
               </div>
             </div>
           )}
@@ -158,11 +152,6 @@ export default function Chat() {
 
         <div className="p-3 border-top" style={{backgroundColor: '#f1f5f9', borderColor: 'var(--border-color)'}}>
           {(historyError || documentsError) && <div className="alert alert-danger py-2 small">{historyError || documentsError}</div>}
-          {sampleQuestions?.length === 0 && (
-            <p className="text-secondary small mb-2">
-              The sample questions are hidden because you added or removed a document.
-            </p>
-          )}
           {sampleQuestions?.length > 0 && (
             <div className="sample-questions">
               {sampleQuestions.map(question => (
